@@ -1,0 +1,1701 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LabTrack GS</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.26.4/babel.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyDkB8NdBTWajr6twm6-WZ5mjoVqNAi7uOk",
+  authDomain: "labtrack-51c25.firebaseapp.com",
+  projectId: "labtrack-51c25",
+  storageBucket: "labtrack-51c25.firebasestorage.app",
+  messagingSenderId: "1061431100063",
+  appId: "1:1061431100063:web:b3ac7a57fd90b9034718aa"
+};
+try { firebase.initializeApp(firebaseConfig); window.__db = firebase.firestore(); } catch (e) { console.error("Firebase init:", e); }
+</script>
+<style>html,body{margin:0;padding:0}#root{min-height:100vh}</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef, useCallback } = React;
+
+
+
+// ─── INITIAL DATA ────────────────────────────────────────────────────────────
+const INITIAL_TYPES = [
+  "GC-FID ve GC-MS", "TLC", "HPLC", "HPTLC", "UPC2", "LC/MS", "Sililleme", "MSD-SPME", "HS-SPME",
+  "DPPH", "TEAC", "ORAC", "FRAP", "SNAP", "Fosfomolibden", "Beta-Karoten", "Alfa Amilaz",
+  "Ekstraksiyon Fraksiyonlama", "İzolasyon", "CEM-EDGE", "Mikrodalga", "Soxhlet", "SFE", "FTIR",
+  "Laboratuvar Çalışmaları", "Mikro Distilasyon", "Püskürterek Kurutma"
+];
+
+const DEFAULT_STEPS = ["Numune Kabul", "Numune Hazırlama", "Analiz", "Veri Değerlendirme", "Raporlama"];
+const INITIAL_STEP_TEMPLATES = INITIAL_TYPES.reduce((acc, t) => { acc[t] = [...DEFAULT_STEPS]; return acc; }, {});
+
+// Sadece iki hesap: Gulmira (anne → GS) ve Temel (baba → T). Ortak şifre.
+const ORTAK_SIFRE = "GSTReis7263";
+const INITIAL_USERS = [
+  { id: 1, username: "Gulmira", password: ORTAK_SIFRE, role: "admin", name: "Gülmira" },
+  { id: 2, username: "Temel",   password: ORTAK_SIFRE, role: "admin", name: "Temel" },
+];
+
+const INITIAL_KISILER = [
+  { id: "K-008", ad: "Gülmira",           telefon: "", eposta: "", notlar: "" },
+  { id: "K-001", ad: "Koray Yaylacı",     telefon: "", eposta: "", notlar: "" },
+  { id: "K-002", ad: "Kübra Öğüt",        telefon: "", eposta: "", notlar: "" },
+  { id: "K-003", ad: "Manzura Agzamova",  telefon: "", eposta: "", notlar: "" },
+  { id: "K-004", ad: "Merve Çetin",       telefon: "", eposta: "", notlar: "" },
+  { id: "K-005", ad: "Münevver Arslan",   telefon: "", eposta: "", notlar: "" },
+  { id: "K-006", ad: "Süleyman Yur",      telefon: "", eposta: "", notlar: "" },
+  { id: "K-007", ad: "Temel Özek",        telefon: "", eposta: "", notlar: "" },
+];
+
+// Örnek galeri fotoğrafları (SVG) — 3 farklı analiz türü, farklı aşamalar.
+function sampleImg(bg, accent, title, sub) {
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
+    `<svg xmlns='http://www.w3.org/2000/svg' width='400' height='400'><rect width='400' height='400' fill='${bg}'/><circle cx='200' cy='150' r='95' fill='${accent}' opacity='0.3'/><circle cx='200' cy='150' r='58' fill='${accent}' opacity='0.55'/><circle cx='200' cy='150' r='26' fill='#ffffff' opacity='0.85'/><text x='200' y='272' font-family='Arial' font-size='30' font-weight='bold' fill='#ffffff' text-anchor='middle'>${title}</text><text x='200' y='312' font-family='Arial' font-size='18' fill='#ffffff' text-anchor='middle' opacity='0.9'>${sub}</text></svg>`
+  );
+}
+const INITIAL_GALERI = [
+  { id: "PH-ornek1", veri: sampleImg("#4338ca", "#a5b4fc", "GC-FID ve GC-MS", "Analiz"), ad: "gcms-analiz.png", not: "Kromatogram piki örneği.", tur: "GC-FID ve GC-MS", asama: "Analiz", recordId: "", albumId: "", tarih: "2026-11-10T09:00:00.000Z", favori: false },
+  { id: "PH-ornek2", veri: sampleImg("#0e7490", "#67e8f9", "HPLC", "Numune Hazırlama"), ad: "hplc-hazirlama.png", not: "Numune vial hazırlığı.", tur: "HPLC", asama: "Numune Hazırlama", recordId: "", albumId: "", tarih: "2026-11-11T09:00:00.000Z", favori: false },
+  { id: "PH-ornek3", veri: sampleImg("#15803d", "#86efac", "TLC", "Veri Değerlendirme"), ad: "tlc-plaka.png", not: "TLC plakası UV altında.", tur: "TLC", asama: "Veri Değerlendirme", recordId: "", albumId: "", tarih: "2026-11-12T09:00:00.000Z", favori: false },
+];
+
+const STATUSES = ["Başladı", "Devam Ediyor", "Duraklatıldı", "Tamamlandı", "İptal"];
+const PRIORITIES = ["Düşük", "Normal", "Yüksek", "Acil"];
+
+const STATUS_STYLE = {
+  "Başladı":      { bg: "#e0f2fe", color: "#0369a1", dot: "#0ea5e9" },
+  "Devam Ediyor": { bg: "#fef9c3", color: "#854d0e", dot: "#eab308" },
+  "Duraklatıldı": { bg: "#f1f5f9", color: "#475569", dot: "#94a3b8" },
+  "Tamamlandı":   { bg: "#dcfce7", color: "#15803d", dot: "#22c55e" },
+  "İptal":        { bg: "#fee2e2", color: "#b91c1c", dot: "#ef4444" },
+};
+const PRIORITY_STYLE = {
+  "Düşük":  { bg: "#f0fdf4", color: "#166534" },
+  "Normal": { bg: "#eff6ff", color: "#1e40af" },
+  "Yüksek": { bg: "#fff7ed", color: "#c2410c" },
+  "Acil":   { bg: "#fef2f2", color: "#991b1b" },
+};
+const TUR_STYLE = {
+  "GC-MS": { bg: "#eef2ff", color: "#4338ca" },
+  "LC-MS": { bg: "#ecfeff", color: "#0e7490" },
+};
+function turStyle(t) { return TUR_STYLE[t] || { bg: "#eff6ff", color: "#1e40af" }; }
+
+const ORDER_COLORS = [
+  { bg: "#eff6ff", color: "#2563eb" },
+  { bg: "#f5f3ff", color: "#7c3aed" },
+  { bg: "#f0fdfa", color: "#0d9488" },
+  { bg: "#fff7ed", color: "#ea580c" },
+  { bg: "#fdf2f8", color: "#db2777" },
+  { bg: "#f0fdf4", color: "#16a34a" },
+  { bg: "#eef2ff", color: "#4f46e5" },
+  { bg: "#fef2f2", color: "#dc2626" },
+];
+function orderColor(i) { return ORDER_COLORS[((i % ORDER_COLORS.length) + ORDER_COLORS.length) % ORDER_COLORS.length]; }
+
+function genId() {
+  return "REC-" + Date.now().toString(36).toUpperCase() + "-" + Math.random().toString(36).slice(2, 5).toUpperCase();
+}
+
+// Kod üretimi — ön eke (GS / T) göre sıradaki numarayı verir. Tiresiz: GS0001, T0001.
+function nextKod(records, prefix) {
+  let max = 0;
+  const re = new RegExp("^" + prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[-\\s]?0*(\\d+)", "i");
+  records.forEach(r => { const m = (r.kayitAdi || "").match(re); if (m) max = Math.max(max, parseInt(m[1], 10)); });
+  return prefix + String(max + 1).padStart(4, "0");
+}
+
+// Giriş yapan hesaba göre kaynak/önek: baba → T, diğerleri → GS.
+function userKaynagi(user) { return user && user.username === "Temel" ? "T" : "GS"; }
+function kayitKaynagi(r) { return r.kaynak || "GS"; }
+
+// Alt numune harfi (0→A, 1→B ...) ve tam kodu.
+function altHarf(i) { return String.fromCharCode(65 + i); }
+function altKod(record, i) { return (record.kayitAdi || "") + altHarf(i); }
+
+const KAYNAK_STYLE = {
+  "GS": { bg: "#f5f3ff", color: "#6d28d9" },
+  "T":  { bg: "#eff6ff", color: "#1e40af" },
+};
+function KaynakBadge({ kaynak }) {
+  const s = KAYNAK_STYLE[kaynak] || KAYNAK_STYLE["GS"];
+  return <span style={{ background: s.bg, color: s.color, padding: "2px 7px", borderRadius: 5, fontSize: 10, fontWeight: 800, letterSpacing: 0.5 }}>{kaynak}</span>;
+}
+
+function loadState(key, fallback) {
+  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch { return fallback; }
+}
+function saveState(key, val) {
+  try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
+}
+
+// ─── ANALİZ DURUM YARDIMCILARI ───────────────────────────────────────────────
+function adimDurumu(analiz) {
+  const adimlar = analiz.adimlar || [];
+  const done = adimlar.filter(s => s.tamam).length;
+  if (adimlar.length === 0) return "Başladı";
+  if (done === 0) return "Başladı";
+  if (done === adimlar.length) return "Tamamlandı";
+  return "Devam Ediyor";
+}
+function kayitDurumu(record) {
+  const az = record.analizler || [];
+  if (az.length === 0) return "Başladı";
+  const aktif = az.filter(a => a.durum !== "İptal");
+  if (aktif.length === 0) return "İptal";
+  if (aktif.every(a => a.durum === "Tamamlandı")) return "Tamamlandı";
+  if (aktif.some(a => a.durum === "Devam Ediyor")) return "Devam Ediyor";
+  if (aktif.some(a => a.durum === "Duraklatıldı")) return "Duraklatıldı";
+  if (aktif.some(a => a.durum === "Tamamlandı")) return "Devam Ediyor";
+  return "Başladı";
+}
+function analizDurumOzeti(record) {
+  const az = record.analizler || [];
+  const tamamlanan = az.filter(a => a.durum === "Tamamlandı");
+  const bekleyen = az.filter(a => a.durum !== "Tamamlandı" && a.durum !== "İptal");
+  const gecis = tamamlanan.length > 0 && bekleyen.length > 0;
+  return { tamamlanan, bekleyen, gecis, hasBekleyen: bekleyen.length > 0 };
+}
+
+// ─── QR CODE ─────────────────────────────────────────────────────────────────
+function QRCode({ value, size = 80 }) {
+  const cells = 21;
+  const cell = size / cells;
+  const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h) ^ s.charCodeAt(i); return h >>> 0; };
+  const grid = [];
+  for (let r = 0; r < cells; r++) {
+    for (let c = 0; c < cells; c++) {
+      const corner = (r < 7 && c < 7) || (r < 7 && c >= cells - 7) || (r >= cells - 7 && c < 7);
+      const cornerBorder = (r === 0 || r === 6 || r === cells - 7 || r === cells - 1) && corner;
+      const cornerInner = (r >= 2 && r <= 4 && c >= 2 && c <= 4) || (r >= 2 && r <= 4 && c >= cells - 5 && c <= cells - 3) || (r >= cells - 5 && r <= cells - 3 && c >= 2 && c <= 4);
+      let dark = false;
+      if (corner) dark = cornerBorder || cornerInner;
+      else dark = (hash(value + r * 31 + c * 17) % 2) === 0;
+      grid.push({ r, c, dark });
+    }
+  }
+  return (
+    <svg width={size} height={size} style={{ display: "block", borderRadius: 4 }}>
+      <rect width={size} height={size} fill="white" />
+      {grid.map(({ r, c, dark }) => dark ? (<rect key={`${r}-${c}`} x={c * cell} y={r * cell} width={cell} height={cell} fill="#0f172a" />) : null)}
+    </svg>
+  );
+}
+
+// ─── BARCODE ─────────────────────────────────────────────────────────────────
+function Barcode({ value, width = 200, height = 56 }) {
+  const bars = [];
+  let x = 8;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    for (let b = 0; b < 8; b++) { const w = ((code >> b) & 1) ? 2 : 1; if (b % 2 === 0) bars.push({ x, w }); x += w + 0.5; }
+  }
+  const scale = (width - 16) / (x - 8);
+  return (
+    <svg width={width} height={height} style={{ display: "block" }}>
+      <rect width={width} height={height} fill="white" />
+      {bars.map((b, i) => (<rect key={i} x={8 + (b.x - 8) * scale} y={4} width={b.w * scale} height={height - 18} fill="#0f172a" />))}
+      <text x={width / 2} y={height - 3} textAnchor="middle" fontSize="7.5" fill="#475569" fontFamily="Inter, sans-serif" letterSpacing="1">{value}</text>
+    </svg>
+  );
+}
+
+// ─── PRINT MODAL (Etiket) ────────────────────────────────────────────────────
+function PrintModal({ record, onClose }) {
+  const [mode, setMode] = useState("qr");
+  const kod = record.kayitAdi || record.id;
+  const altlar = (record.altNumuneler || []).map((a, i) => altHarf(i) + (a.islem ? ` (${a.islem})` : "")).join(", ");
+  const handlePrint = () => {
+    const content = document.getElementById("print-content").innerHTML;
+    const win = window.open("", "_blank");
+    win.document.write(`<html><head><title>Etiket - ${kod}</title><style>body{margin:0;padding:20px;font-family:Inter, sans-serif;background:#fff;}@media print{body{padding:0;}}</style></head><body>${content}</body></html>`);
+    win.document.close();
+    win.print();
+  };
+  const turler = (record.analizler || []).map(a => a.tur).join(", ");
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.7)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }}>
+      <div style={{ background: "#fff", borderRadius: 16, padding: 32, maxWidth: 420, width: "90%", boxShadow: "0 25px 60px rgba(0,0,0,0.3)" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
+          <h3 style={{ margin: 0, fontFamily: "'Inter', sans-serif", fontSize: 20, color: "#0f172a" }}>Etiket Oluştur</h3>
+          <button onClick={onClose} style={{ background: "none", border: "none", fontSize: 20, cursor: "pointer", color: "#94a3b8" }}>✕</button>
+        </div>
+        <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
+          {["qr", "barcode", "both"].map(m => (
+            <button key={m} onClick={() => setMode(m)} style={{ flex: 1, padding: "8px 4px", borderRadius: 8, border: "2px solid", borderColor: mode === m ? "#7c3aed" : "#e2e8f0", background: mode === m ? "#f5f3ff" : "#f8fafc", color: mode === m ? "#6d28d9" : "#64748b", fontFamily: "'Inter', sans-serif", fontSize: 12, cursor: "pointer", fontWeight: 600 }}>
+              {m === "qr" ? "QR Kod" : m === "barcode" ? "Barkod" : "Her İkisi"}
+            </button>
+          ))}
+        </div>
+        <div id="print-content" style={{ background: "#f8fafc", borderRadius: 12, padding: 20, border: "1px solid #e2e8f0" }}>
+          <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 11, color: "#475569", marginBottom: 12, lineHeight: 1.6 }}>
+            <div style={{ fontWeight: 700, fontSize: 13, color: "#0f172a", marginBottom: 4 }}>{kod}</div>
+            <div><b>Kimden:</b> {record.kimden || "—"}</div>
+            <div><b>Numune:</b> {record.numuneAdi || "—"}</div>
+            {altlar && <div><b>Alt numuneler:</b> {altlar}</div>}
+            <div><b>Analizler:</b> {turler || "—"}</div>
+            <div><b>Tarih:</b> {record.tarih || "—"} | <b>Öncelik:</b> {record.oncelik || "—"}</div>
+          </div>
+          <div style={{ display: "flex", gap: 16, alignItems: "center", justifyContent: "center", flexWrap: "wrap" }}>
+            {(mode === "qr" || mode === "both") && <QRCode value={kod} size={90} />}
+            {(mode === "barcode" || mode === "both") && <Barcode value={kod} width={180} height={56} />}
+          </div>
+        </div>
+        <button onClick={handlePrint} style={{ width: "100%", marginTop: 16, padding: "12px 0", borderRadius: 10, border: "none", background: "linear-gradient(135deg,#6d28d9,#8b5cf6)", color: "#fff", fontFamily: "'Inter', sans-serif", fontSize: 14, fontWeight: 700, cursor: "pointer", letterSpacing: 1 }}>🖨️ YAZDIR</button>
+      </div>
+    </div>
+  );
+}
+
+// ─── BADGES ──────────────────────────────────────────────────────────────────
+function StatusBadge({ status }) {
+  const s = STATUS_STYLE[status] || { bg: "#f1f5f9", color: "#475569", dot: "#94a3b8" };
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 10px", borderRadius: 20, background: s.bg, color: s.color, fontSize: 11, fontWeight: 700, fontFamily: "'Inter', sans-serif", letterSpacing: 0.5 }}>
+      <span style={{ width: 6, height: 6, borderRadius: "50%", background: s.dot, display: "inline-block" }} />{status}
+    </span>
+  );
+}
+function PriorityBadge({ priority }) {
+  const p = PRIORITY_STYLE[priority] || { bg: "#f1f5f9", color: "#475569" };
+  return (<span style={{ display: "inline-flex", alignItems: "center", padding: "3px 8px", borderRadius: 6, background: p.bg, color: p.color, fontSize: 10, fontWeight: 800, fontFamily: "'Inter', sans-serif", letterSpacing: 1 }}>{priority?.toUpperCase()}</span>);
+}
+function TurBadge({ tur }) {
+  const s = turStyle(tur);
+  return <span style={{ background: s.bg, color: s.color, padding: "3px 8px", borderRadius: 6, fontSize: 11, fontWeight: 700 }}>{tur}</span>;
+}
+
+// ─── ANALİZ İLERLEME ÇUBUĞU ──────────────────────────────────────────────────
+function AnalizStepper({ record }) {
+  const az = record.analizler || [];
+  if (az.length === 0) return <span style={{ fontSize: 12, color: "#94a3b8" }}>—</span>;
+  const nextIdx = az.findIndex(a => a.durum !== "Tamamlandı" && a.durum !== "İptal");
+  const biten = az.some(a => a.durum === "Tamamlandı");
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 2 }}>
+        {az.map((a, i) => {
+          const done = a.durum === "Tamamlandı";
+          const cancelled = a.durum === "İptal";
+          const isNext = i === nextIdx;
+          const s = turStyle(a.tur);
+          let chip;
+          if (done) chip = { bg: "#dcfce7", color: "#15803d", bd: "#86efac", icon: "✓" };
+          else if (cancelled) chip = { bg: "#f1f5f9", color: "#94a3b8", bd: "#e2e8f0", icon: "✕" };
+          else if (isNext) chip = { bg: s.bg, color: s.color, bd: s.color, icon: "▶" };
+          else chip = { bg: "#f8fafc", color: "#94a3b8", bd: "#e2e8f0", icon: "○" };
+          return (
+            <span key={i} style={{ display: "inline-flex", alignItems: "center" }}>
+              {i > 0 && <span style={{ color: "#cbd5e1", fontSize: 11, margin: "0 3px" }}>→</span>}
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "2px 8px", borderRadius: 20, background: chip.bg, color: chip.color, border: `1.5px solid ${isNext ? chip.bd : "transparent"}`, fontSize: 11, fontWeight: 700, textDecoration: cancelled ? "line-through" : "none", boxShadow: isNext ? `0 0 0 2px ${s.bg}` : "none" }}>
+                <span style={{ fontSize: 9 }}>{chip.icon}</span>{a.tur}
+              </span>
+            </span>
+          );
+        })}
+      </div>
+      {nextIdx !== -1 && biten && (<span style={{ fontSize: 10, color: "#b45309", fontWeight: 800 }}>⏭️ Sıradaki: {az[nextIdx].tur}</span>)}
+      {nextIdx === -1 && (<span style={{ fontSize: 10, color: "#15803d", fontWeight: 800 }}>✓ Tüm analizler tamamlandı</span>)}
+    </div>
+  );
+}
+
+// ─── KİŞİ (KİMDEN) AUTOCOMPLETE ───────────────────────────────────────────────
+function KisiAutocomplete({ value, onChange, allKisiler }) {
+  const [open, setOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    const handler = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
+  const suggestions = value.trim() === "" ? allKisiler : allKisiler.filter(f => f.toLowerCase().includes(value.toLowerCase()) && f.toLowerCase() !== value.toLowerCase());
+  const inputStyle = { width: "100%", padding: "10px 32px 10px 12px", borderRadius: 10, border: `1.5px solid ${focused ? "#7c3aed" : "#e2e8f0"}`, fontFamily: "'Inter', sans-serif", fontSize: 13, outline: "none", color: "#0f172a", background: "#f8fafc", boxSizing: "border-box" };
+  return (
+    <div ref={ref} style={{ position: "relative" }}>
+      <input value={value} onChange={e => { onChange(e.target.value); setOpen(true); }} onFocus={() => { setFocused(true); setOpen(true); }} onBlur={() => setFocused(false)} placeholder="Kimden geldi? (kişi adı)" style={inputStyle} />
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ position: "absolute", right: 12, top: "50%", transform: `translateY(-50%) rotate(${open ? 180 : 0}deg)`, transition: "transform 0.15s", pointerEvents: "none" }}>
+        <polyline points="6 9 12 15 18 9" />
+      </svg>
+      {open && suggestions.length > 0 && (
+        <div style={{ position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, zIndex: 300, background: "#fff", borderRadius: 12, border: "1.5px solid #e2e8f0", boxShadow: "0 8px 30px rgba(0,0,0,0.13)", overflow: "hidden", maxHeight: 220, overflowY: "auto" }}>
+          {value.trim() === "" && (<div style={{ padding: "8px 14px 4px", fontSize: 10, fontWeight: 700, color: "#94a3b8", letterSpacing: 1, textTransform: "uppercase" }}>Kayıtlı Kişiler</div>)}
+          {suggestions.map((f, i) => {
+            const idx = f.toLowerCase().indexOf(value.toLowerCase());
+            const before = f.slice(0, idx), match = f.slice(idx, idx + value.length), after = f.slice(idx + value.length);
+            return (
+              <div key={f} onMouseDown={() => { onChange(f); setOpen(false); }} style={{ padding: "9px 14px", cursor: "pointer", fontSize: 13, color: "#0f172a", background: i % 2 === 0 ? "#fff" : "#fafbfc", borderBottom: i < suggestions.length - 1 ? "1px solid #f1f5f9" : "none", display: "flex", alignItems: "center", gap: 8 }}
+                onMouseEnter={e => e.currentTarget.style.background = "#f5f3ff"} onMouseLeave={e => e.currentTarget.style.background = i % 2 === 0 ? "#fff" : "#fafbfc"}>
+                <span style={{ color: "#94a3b8", fontSize: 11 }}>👤</span>
+                {value.trim() === "" || idx === -1 ? f : (<span>{before}<strong style={{ color: "#6d28d9" }}>{match}</strong>{after}</span>)}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── KİŞİ FİLTRE DROPDOWN ─────────────────────────────────────────────────────
+function KisiFilterDropdown({ allKisiler, selected, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const ref = useRef(null);
+  useEffect(() => {
+    const handler = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
+  const filtered = allKisiler.filter(f => f.toLowerCase().includes(search.toLowerCase()));
+  const toggle = (f) => onChange(selected.includes(f) ? selected.filter(x => x !== f) : [...selected, f]);
+  const label = selected.length === 0 ? "Gönderene göre filtrele..." : selected.length === 1 ? selected[0] : `${selected.length} kişi seçili`;
+  return (
+    <div ref={ref} style={{ position: "relative" }}>
+      <div onClick={() => setOpen(o => !o)} style={{ ...fInp, display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", userSelect: "none", padding: "9px 30px 9px 12px", borderColor: open ? "#7c3aed" : "#e2e8f0", color: selected.length ? "#0f172a" : "#94a3b8" }}>
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12 }}>{label}</span>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }}><polyline points="6 9 12 15 18 9" /></svg>
+      </div>
+      {selected.length > 0 && (<button onClick={e => { e.stopPropagation(); onChange([]); }} style={{ position: "absolute", right: 28, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", color: "#94a3b8", fontSize: 14, padding: "0 2px", lineHeight: 1 }}>×</button>)}
+      {open && (
+        <div style={{ position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, zIndex: 200, background: "#fff", borderRadius: 12, border: "1.5px solid #e2e8f0", boxShadow: "0 8px 30px rgba(0,0,0,0.12)", overflow: "hidden" }}>
+          <div style={{ padding: 8, borderBottom: "1px solid #f1f5f9" }}>
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Ara..." autoFocus style={{ width: "100%", padding: "6px 10px", borderRadius: 8, border: "1.5px solid #e2e8f0", fontFamily: "'Inter', sans-serif", fontSize: 12, outline: "none", color: "#0f172a", boxSizing: "border-box" }} />
+          </div>
+          <div style={{ maxHeight: 200, overflowY: "auto" }}>
+            {filtered.length === 0 && <div style={{ padding: "12px 14px", fontSize: 12, color: "#94a3b8" }}>Sonuç yok</div>}
+            {filtered.map(f => (
+              <div key={f} onClick={() => toggle(f)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 14px", cursor: "pointer", fontSize: 13, color: "#0f172a", background: selected.includes(f) ? "#f5f3ff" : "transparent" }}
+                onMouseEnter={e => { if (!selected.includes(f)) e.currentTarget.style.background = "#f8fafc"; }} onMouseLeave={e => { if (!selected.includes(f)) e.currentTarget.style.background = "transparent"; }}>
+                <span style={{ width: 16, height: 16, borderRadius: 4, border: "1.5px solid", borderColor: selected.includes(f) ? "#7c3aed" : "#cbd5e1", background: selected.includes(f) ? "#7c3aed" : "#fff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                  {selected.includes(f) && <span style={{ color: "#fff", fontSize: 10, lineHeight: 1 }}>✓</span>}
+                </span>{f}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── ANALİZ TÜRÜ FİLTRE DROPDOWN ─────────────────────────────────────────────
+function AnalizTuruFilter({ allTypes, selected, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const ref = useRef(null);
+  useEffect(() => {
+    const handler = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
+  const filtered = allTypes.filter(t => t.toLowerCase().includes(search.toLowerCase()));
+  const toggle = (t) => onChange(selected.includes(t) ? selected.filter(x => x !== t) : [...selected, t]);
+  const label = selected.length === 0 ? "Analiz türü" : selected.length === 1 ? selected[0] : `${selected.length} tür seçili`;
+  return (
+    <div ref={ref} style={{ position: "relative" }}>
+      <div onClick={() => setOpen(o => !o)} style={{ ...fInp, display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", userSelect: "none", borderColor: open ? "#7c3aed" : "#e2e8f0", color: selected.length ? "#0f172a" : "#94a3b8", padding: "9px 30px 9px 12px" }}>
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12 }}>{label}</span>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }}><polyline points="6 9 12 15 18 9" /></svg>
+      </div>
+      {selected.length > 0 && (<button onClick={e => { e.stopPropagation(); onChange([]); }} style={{ position: "absolute", right: 28, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", color: "#94a3b8", fontSize: 14, padding: "0 2px", lineHeight: 1 }}>×</button>)}
+      {open && (
+        <div style={{ position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, zIndex: 200, background: "#fff", borderRadius: 12, border: "1.5px solid #e2e8f0", boxShadow: "0 8px 30px rgba(0,0,0,0.12)", overflow: "hidden" }}>
+          <div style={{ padding: 8, borderBottom: "1px solid #f1f5f9" }}>
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Analiz türü ara..." autoFocus style={{ width: "100%", padding: "6px 10px", borderRadius: 8, border: "1.5px solid #e2e8f0", fontFamily: "'Inter', sans-serif", fontSize: 12, outline: "none", color: "#0f172a", boxSizing: "border-box" }} />
+          </div>
+          <div style={{ maxHeight: 240, overflowY: "auto" }}>
+            {filtered.length === 0 && <div style={{ padding: "12px 14px", fontSize: 12, color: "#94a3b8" }}>Sonuç yok</div>}
+            {filtered.map(t => (
+              <div key={t} onClick={() => toggle(t)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 14px", cursor: "pointer", fontSize: 13, color: "#0f172a", background: selected.includes(t) ? "#f5f3ff" : "transparent" }}>
+                <span style={{ width: 16, height: 16, borderRadius: 4, border: "1.5px solid", borderColor: selected.includes(t) ? "#7c3aed" : "#cbd5e1", background: selected.includes(t) ? "#7c3aed" : "#fff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                  {selected.includes(t) && <span style={{ color: "#fff", fontSize: 10, lineHeight: 1 }}>✓</span>}
+                </span>{t}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── ANALİZLERİM (GS / T) KAYNAK FİLTRESİ ────────────────────────────────────
+function KaynakFilter({ selected, onChange }) {
+  const opts = ["GS", "T"];
+  const toggle = (o) => onChange(selected.includes(o) ? selected.filter(x => x !== o) : [...selected, o]);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <label style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", letterSpacing: 1, fontFamily: "'Inter', sans-serif" }}>Analizlerim</label>
+      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        {opts.map(o => {
+          const active = selected.includes(o);
+          const s = KAYNAK_STYLE[o];
+          return (
+            <button key={o} onClick={() => toggle(o)} title={o === "GS" ? "Anne (GS)" : "Baba (T)"} style={{ flex: 1, padding: "8px 10px", borderRadius: 9, cursor: "pointer", border: "1.5px solid", borderColor: active ? s.color : "#e2e8f0", background: active ? s.bg : "#f8fafc", color: active ? s.color : "#94a3b8", fontFamily: "'Inter', sans-serif", fontSize: 13, fontWeight: 800, letterSpacing: 0.5, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
+              <span style={{ width: 14, height: 14, borderRadius: 4, border: "1.5px solid", borderColor: active ? s.color : "#cbd5e1", background: active ? s.color : "#fff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                {active && <span style={{ color: "#fff", fontSize: 9, lineHeight: 1 }}>✓</span>}
+              </span>{o}
+            </button>
+          );
+        })}
+        <button onClick={() => onChange([])} title="Seçimi kaldır" style={{ width: 34, height: 34, flexShrink: 0, borderRadius: 9, cursor: "pointer", border: "1.5px solid #e2e8f0", background: selected.length ? "#fef2f2" : "#f8fafc", color: selected.length ? "#ef4444" : "#cbd5e1", fontSize: 14, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center" }}>✕</button>
+      </div>
+    </div>
+  );
+}
+
+// ─── CUSTOM DATE PICKER ───────────────────────────────────────────────────────
+function DatePicker({ value, onChange, style }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  const today = new Date();
+  const [viewYear, setViewYear] = useState(value ? parseInt(value.slice(0, 4)) : today.getFullYear());
+  const [viewMonth, setViewMonth] = useState(value ? parseInt(value.slice(5, 7)) - 1 : today.getMonth());
+  useEffect(() => {
+    const h = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("mousedown", h);
+    return () => document.removeEventListener("mousedown", h);
+  }, []);
+  const MONTHS = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
+  const DAYS = ["Pt", "Sa", "Ça", "Pe", "Cu", "Ct", "Pz"];
+  const firstDay = new Date(viewYear, viewMonth, 1).getDay();
+  const startOffset = (firstDay === 0 ? 6 : firstDay - 1);
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < startOffset; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+  const selectDay = (d) => { const m = String(viewMonth + 1).padStart(2, "0"); const dd = String(d).padStart(2, "0"); onChange(`${viewYear}-${m}-${dd}`); setOpen(false); };
+  const prevMonth = () => { if (viewMonth === 0) { setViewMonth(11); setViewYear(y => y - 1); } else setViewMonth(m => m - 1); };
+  const nextMonth = () => { if (viewMonth === 11) { setViewMonth(0); setViewYear(y => y + 1); } else setViewMonth(m => m + 1); };
+  const displayValue = value ? value.split("-").reverse().join(".") : "";
+  return (
+    <div ref={ref} style={{ position: "relative" }}>
+      <div onClick={() => setOpen(o => !o)} style={{ ...style, display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", userSelect: "none", color: value ? "#0f172a" : "#94a3b8" }}>
+        <span>{displayValue || "Tarih seçiniz..."}</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round"><rect x="3" y="4" width="18" height="18" rx="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></svg>
+      </div>
+      {open && (
+        <div style={{ position: "absolute", top: "calc(100% + 6px)", left: 0, zIndex: 500, background: "#fff", borderRadius: 14, border: "1.5px solid #e2e8f0", boxShadow: "0 8px 30px rgba(0,0,0,0.14)", padding: 16, width: 260 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+            <button onClick={prevMonth} style={{ background: "none", border: "none", cursor: "pointer", color: "#64748b", fontSize: 18, padding: "2px 6px", borderRadius: 6 }}>‹</button>
+            <span style={{ fontWeight: 700, fontSize: 13, color: "#0f172a" }}>{MONTHS[viewMonth]} {viewYear}</span>
+            <button onClick={nextMonth} style={{ background: "none", border: "none", cursor: "pointer", color: "#64748b", fontSize: 18, padding: "2px 6px", borderRadius: 6 }}>›</button>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", marginBottom: 6 }}>
+            {DAYS.map(d => <div key={d} style={{ textAlign: "center", fontSize: 10, fontWeight: 700, color: "#94a3b8", padding: "3px 0" }}>{d}</div>)}
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 2 }}>
+            {cells.map((d, i) => {
+              if (!d) return <div key={i} />;
+              const m = String(viewMonth + 1).padStart(2, "0"), dd = String(d).padStart(2, "0");
+              const iso = `${viewYear}-${m}-${dd}`;
+              const isSelected = iso === value;
+              const isToday = iso === today.toISOString().slice(0, 10);
+              return (
+                <div key={i} onClick={() => selectDay(d)} style={{ textAlign: "center", padding: "6px 2px", borderRadius: 8, cursor: "pointer", fontSize: 12, fontWeight: isSelected ? 700 : 400, background: isSelected ? "#6d28d9" : isToday ? "#f5f3ff" : "transparent", color: isSelected ? "#fff" : isToday ? "#6d28d9" : "#0f172a", border: isToday && !isSelected ? "1.5px solid #ddd6fe" : "1.5px solid transparent" }}
+                  onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = "#f1f5f9"; }} onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = isToday ? "#f5f3ff" : "transparent"; }}>{d}</div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── DOSYA OKUMA ─────────────────────────────────────────────────────────────
+// ─── FIREBASE / ORTAK VERI KATMANI ───────────────────────────────────────────
+const IMAGES_CACHE = {};
+function getDb() { return (typeof window !== "undefined" && window.__db) ? window.__db : null; }
+function imgSrc(d) { if (!d) return ""; if (d.veri) return d.veri; if (d.imgId && IMAGES_CACHE[d.imgId]) return IMAGES_CACHE[d.imgId]; return ""; }
+function deepStripVeri(x) {
+  if (Array.isArray(x)) return x.map(deepStripVeri);
+  if (x && typeof x === "object") { const o = {}; for (const k in x) o[k] = deepStripVeri(x[k]); if (o.imgId && ("veri" in o)) o.veri = ""; return o; }
+  return x;
+}
+function useFireDoc(path, fallback) {
+  const [val, setVal] = useState(fallback);
+  useEffect(() => {
+    const db = getDb(); if (!db) return;
+    const parts = path.split("/"); let unsub = null;
+    try { unsub = db.collection(parts[0]).doc(parts[1]).onSnapshot(snap => { const d = snap.data(); if (d && ("v" in d)) setVal(d.v); }, () => {}); } catch (e) {}
+    return () => { if (unsub) try { unsub(); } catch (e) {} };
+  }, [path]);
+  const setter = useCallback((next) => {
+    setVal(prev => {
+      const nv = typeof next === "function" ? next(prev) : next;
+      const db = getDb();
+      if (db) { const parts = path.split("/"); try { db.collection(parts[0]).doc(parts[1]).set({ v: deepStripVeri(nv) }); } catch (e) {} }
+      return nv;
+    });
+  }, [path]);
+  return [val, setter];
+}
+function compressImage(file) {
+  return new Promise(res => {
+    const img = new Image(); const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const max = 1280; let w = img.width, h = img.height;
+      if (w > max || h > max) { if (w > h) { h = Math.round(h * max / w); w = max; } else { w = Math.round(w * max / h); h = max; } }
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      try { c.getContext("2d").drawImage(img, 0, 0, w, h); } catch (e) {}
+      URL.revokeObjectURL(url);
+      try { res(c.toDataURL("image/jpeg", 0.7)); } catch (e) { res(null); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); res(null); };
+    img.src = url;
+  });
+}
+function fileToDataURL(file) { return new Promise(res => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.onerror = () => res(null); rd.readAsDataURL(file); }); }
+function makeImgId() { return "img-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+function readFilesAsData(fileList, cb) {
+  const files = Array.from(fileList);
+  if (files.length === 0) { cb([]); return; }
+  Promise.all(files.map(async file => {
+    const isImg = (file.type || "").startsWith("image/");
+    let veri = isImg ? await compressImage(file) : await fileToDataURL(file);
+    if (!veri) return null;
+    const imgId = makeImgId();
+    IMAGES_CACHE[imgId] = veri;
+    const db = getDb();
+    if (db) { try { await db.collection("images").doc(imgId).set({ veri: veri, tip: file.type || "", ad: file.name, ts: Date.now() }); } catch (e) {} }
+    return { ad: file.name, tip: file.type || "", imgId: imgId, veri: veri };
+  })).then(arr => cb(arr.filter(Boolean)));
+}
+function isImage(dosya) { return (dosya.tip || "").startsWith("image/"); }
+
+// ─── NEW RECORD MODAL ─────────────────────────────────────────────────────────
+function NewRecordModal({ deneyTipleri, stepTemplates, allKisiler, suggestedKod, currentUser, onSave, onClose }) {
+  const [form, setForm] = useState({
+    kayitAdi: suggestedKod, kimden: "", numuneAdi: "",
+    ornekKodu: "", urunKodu: "", tReferans: "",
+    tarih: "", oncelik: "", notlar: "",
+    analizTurleri: [], dosyalar: [], altNumuneler: []
+  });
+  const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
+  const toggleTur = (t) => set("analizTurleri", form.analizTurleri.includes(t) ? form.analizTurleri.filter(x => x !== t) : [...form.analizTurleri, t]);
+  const addAlt = () => set("altNumuneler", [...form.altNumuneler, { islem: "" }]);
+  const setAltIslem = (i, v) => set("altNumuneler", form.altNumuneler.map((a, j) => j === i ? { ...a, islem: v } : a));
+  const removeAlt = (i) => set("altNumuneler", form.altNumuneler.filter((_, j) => j !== i));
+  const onFiles = (e) => { readFilesAsData(e.target.files, (arr) => set("dosyalar", [...form.dosyalar, ...arr])); e.target.value = ""; };
+  const removeDosya = (i) => set("dosyalar", form.dosyalar.filter((_, j) => j !== i));
+  const handleSave = () => {
+    if (!form.kayitAdi.trim()) return alert("Kayıt adı zorunludur.");
+    if (!form.kimden.trim()) return alert("Numunenin kimden geldiği zorunludur.");
+    if (form.analizTurleri.length === 0) return alert("En az bir analiz türü seçiniz.");
+    const now = new Date().toISOString();
+    const analizler = form.analizTurleri.map(tur => { const tpl = stepTemplates[tur] || DEFAULT_STEPS; return { tur, durum: "Başladı", adimlar: tpl.map(ad => ({ ad, tamam: false })), tamamTarihi: null }; });
+    onSave({
+      id: genId(), kayitAdi: form.kayitAdi.trim(), kimden: form.kimden.trim(), numuneAdi: form.numuneAdi.trim(),
+      ornekKodu: form.ornekKodu.trim(), urunKodu: form.urunKodu.trim(), tReferans: form.tReferans.trim(),
+      tarih: form.tarih, oncelik: form.oncelik, notlar: form.notlar, analizler, dosyalar: form.dosyalar,
+      altNumuneler: form.altNumuneler.filter(a => true), girenKisi: currentUser.name, olusturmaTarihi: now,
+    });
+  };
+  const inputStyle = { padding: "10px 12px", borderRadius: 10, border: "1.5px solid #e2e8f0", fontFamily: "'Inter', sans-serif", fontSize: 13, outline: "none", color: "#0f172a", background: "#f8fafc", width: "100%", boxSizing: "border-box" };
+  const labelStyle = { fontSize: 11, fontWeight: 700, color: "#64748b", fontFamily: "'Inter', sans-serif", letterSpacing: 1 };
+  const field = (label, key, placeholder = "") => (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <label style={labelStyle}>{label}</label>
+      <input value={form[key]} onChange={e => set(key, e.target.value)} placeholder={placeholder} style={inputStyle} />
+    </div>
+  );
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.75)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: 16 }}>
+      <div style={{ background: "#fff", borderRadius: 20, padding: 32, maxWidth: 560, width: "100%", boxShadow: "0 30px 80px rgba(0,0,0,0.35)", maxHeight: "92vh", overflowY: "auto" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
+          <h3 style={{ margin: 0, fontFamily: "'Inter', sans-serif", fontSize: 22, color: "#0f172a" }}>Yeni Numune Kaydı</h3>
+          <button onClick={onClose} style={{ background: "none", border: "none", fontSize: 22, cursor: "pointer", color: "#94a3b8" }}>✕</button>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+          {field("KAYIT ADI", "kayitAdi", "GS0001")}
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <label style={labelStyle}>KİMDEN GELDİ</label>
+            <KisiAutocomplete value={form.kimden} onChange={v => set("kimden", v)} allKisiler={allKisiler} />
+          </div>
+          {field("NUMUNE ADI / CİNSİ", "numuneAdi", "Örn. Zeytinyağı")}
+          {field("FİRMA ÖRNEK KODU", "ornekKodu", "Firmanın verdiği kod")}
+          {field("ÜRÜN / ALT ÜRÜN KODU", "urunKodu", "Annenin verdiği kod")}
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <label style={labelStyle}>TARİH</label>
+            <DatePicker value={form.tarih} onChange={v => set("tarih", v)} style={inputStyle} />
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <label style={labelStyle}>ÖNCELİK</label>
+            <select value={form.oncelik} onChange={e => set("oncelik", e.target.value)} style={{ ...inputStyle, color: form.oncelik === "" ? "#94a3b8" : "#0f172a" }}>
+              <option value="" disabled hidden>Öncelik seçiniz...</option>
+              {PRIORITIES.map(o => <option key={o} style={{ color: "#0f172a" }}>{o}</option>)}
+            </select>
+          </div>
+        </div>
+
+        {/* ALT NUMUNELER */}
+        <div style={{ marginTop: 18 }}>
+          <label style={{ ...labelStyle, display: "block", marginBottom: 4 }}>ALT NUMUNELER</label>
+          <div style={{ fontSize: 11, color: "#94a3b8", marginBottom: 8 }}>Aynı numunenin farklı işlemleri. Kod otomatik: {form.kayitAdi || "GS0001"}A, {form.kayitAdi || "GS0001"}B ...</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {form.altNumuneler.map((a, i) => (
+              <div key={i} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ flexShrink: 0, minWidth: 74, padding: "8px 10px", borderRadius: 9, background: "#f5f3ff", color: "#6d28d9", fontSize: 12, fontWeight: 800, textAlign: "center" }}>{(form.kayitAdi || "GS0001") + altHarf(i)}</span>
+                <input value={a.islem} onChange={e => setAltIslem(i, e.target.value)} placeholder="İşlem (ör. Distilasyon, Ekstraksiyon)" style={{ ...inputStyle, flex: 1 }} />
+                <button onClick={() => removeAlt(i)} title="Kaldır" style={{ flexShrink: 0, background: "none", border: "none", cursor: "pointer", color: "#ef4444", fontSize: 18, padding: "2px 6px" }}>×</button>
+              </div>
+            ))}
+          </div>
+          <button onClick={addAlt} style={{ marginTop: 8, padding: "8px 14px", borderRadius: 9, border: "1.5px dashed #c4b5fd", background: "#faf5ff", color: "#6d28d9", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>+ Alt Numune Ekle</button>
+        </div>
+
+        {/* ANALİZ TÜRLERİ ÇOKLU SEÇİM */}
+        <div style={{ marginTop: 18 }}>
+          <label style={{ ...labelStyle, display: "block", marginBottom: 4 }}>YAPILACAK ANALİZLER (birden fazla seçilebilir)</label>
+          <div style={{ fontSize: 11, color: "#94a3b8", marginBottom: 8 }}>Seçtiğin sıra, analizlerin yapılış sırasıdır — kutucukta 1., 2., ... olarak görünür.</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {deneyTipleri.map(t => {
+              const order = form.analizTurleri.indexOf(t);
+              const active = order !== -1;
+              const oc = active ? orderColor(order) : null;
+              return (
+                <button key={t} onClick={() => toggleTur(t)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 14px", borderRadius: 10, cursor: "pointer", border: "2px solid", borderColor: active ? oc.color : "#e2e8f0", background: active ? oc.bg : "#f8fafc", color: active ? oc.color : "#64748b", fontFamily: "'Inter', sans-serif", fontSize: 13, fontWeight: 700 }}>
+                  <span style={{ minWidth: 20, height: 20, borderRadius: 6, padding: "0 4px", border: "1.5px solid", borderColor: active ? oc.color : "#cbd5e1", background: active ? oc.color : "#fff", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 800, lineHeight: 1 }}>{active ? `${order + 1}.` : ""}</span>
+                  {t}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* DOSYA YÜKLEME */}
+        <div style={{ marginTop: 18 }}>
+          <label style={{ ...labelStyle, display: "block", marginBottom: 8 }}>DOSYALAR (PDF, RESİM, HERHANGİ BİR DOSYA)</label>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "9px 16px", borderRadius: 10, border: "1.5px dashed #c4b5fd", background: "#f5f3ff", color: "#6d28d9", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>
+              📎 Dosya Ekle<input type="file" multiple onChange={onFiles} style={{ display: "none" }} />
+            </label>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "9px 16px", borderRadius: 10, border: "none", background: "linear-gradient(135deg,#5b21b6,#8b5cf6)", color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>
+              📷 Resim Çek<input type="file" accept="image/*" capture="environment" onChange={onFiles} style={{ display: "none" }} />
+            </label>
+          </div>
+          {form.dosyalar.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 12 }}>
+              {form.dosyalar.map((d, i) => (
+                <div key={i} style={{ position: "relative", width: 82, textAlign: "center" }}>
+                  {isImage(d) ? <img src={imgSrc(d)} alt={d.ad} style={{ width: 82, height: 82, objectFit: "cover", borderRadius: 10, border: "1px solid #e2e8f0" }} /> : <div style={{ width: 82, height: 82, borderRadius: 10, border: "1px solid #e2e8f0", background: "#f8fafc", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 26 }}>📄</div>}
+                  <button onClick={() => removeDosya(i)} style={{ position: "absolute", top: -6, right: -6, width: 20, height: 20, borderRadius: "50%", border: "none", background: "#ef4444", color: "#fff", cursor: "pointer", fontSize: 12, lineHeight: 1 }}>×</button>
+                  <div style={{ fontSize: 9, color: "#64748b", marginTop: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.ad}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div style={{ marginTop: 16 }}>
+          <label style={{ ...labelStyle, display: "block", marginBottom: 6 }}>NOTLAR</label>
+          <textarea value={form.notlar} onChange={e => set("notlar", e.target.value)} style={{ ...inputStyle, height: 72, resize: "none" }} />
+        </div>
+
+        <button onClick={handleSave} style={{ width: "100%", marginTop: 20, padding: "14px 0", borderRadius: 12, border: "none", background: "linear-gradient(135deg,#5b21b6,#8b5cf6)", color: "#fff", fontFamily: "'Inter', sans-serif", fontSize: 15, fontWeight: 700, cursor: "pointer", letterSpacing: 1 }}>+ KAYDI OLUŞTUR</button>
+      </div>
+    </div>
+  );
+}
+
+// ─── RECORD DETAIL MODAL ──────────────────────────────────────────────────────
+function RecordDetail({ record, onClose, onPrint, onUpdate, onDelete, onAddFiles }) {
+  const ozet = analizDurumOzeti(record);
+  const toggleAdim = (ti, si) => {
+    const analizler = record.analizler.map((a, i) => {
+      if (i !== ti) return a;
+      const adimlar = a.adimlar.map((s, j) => j !== si ? s : { ...s, tamam: !s.tamam });
+      const yeni = { ...a, adimlar };
+      const d = adimDurumu(yeni);
+      yeni.durum = d; yeni.tamamTarihi = d === "Tamamlandı" ? (a.tamamTarihi || new Date().toISOString()) : null;
+      return yeni;
+    });
+    onUpdate({ ...record, analizler });
+  };
+  const setAnalizDurum = (ti, durum) => {
+    const analizler = record.analizler.map((a, i) => {
+      if (i !== ti) return a;
+      const yeni = { ...a, durum };
+      if (durum === "Tamamlandı") { yeni.adimlar = a.adimlar.map(s => ({ ...s, tamam: true })); yeni.tamamTarihi = a.tamamTarihi || new Date().toISOString(); }
+      if (durum === "İptal" || durum === "Duraklatıldı") yeni.tamamTarihi = null;
+      return yeni;
+    });
+    onUpdate({ ...record, analizler });
+  };
+  const alt = record.altNumuneler || [];
+  const addAlt = () => onUpdate({ ...record, altNumuneler: [...alt, { islem: "" }] });
+  const setAltIslem = (i, v) => onUpdate({ ...record, altNumuneler: alt.map((a, j) => j === i ? { ...a, islem: v } : a) });
+  const removeAlt = (i) => onUpdate({ ...record, altNumuneler: alt.filter((_, j) => j !== i) });
+  const onFiles = (e) => { readFilesAsData(e.target.files, (arr) => onAddFiles(record.id, arr)); e.target.value = ""; };
+  const removeDosya = (i) => onUpdate({ ...record, dosyalar: (record.dosyalar || []).filter((_, j) => j !== i) });
+  const infoCard = (k, v) => (
+    <div style={{ background: "#f8fafc", borderRadius: 10, padding: "12px 14px" }}>
+      <div style={{ fontSize: 10, color: "#94a3b8", fontFamily: "'Inter', sans-serif", letterSpacing: 1, marginBottom: 4 }}>{k.toUpperCase()}</div>
+      <div style={{ fontSize: 13, fontWeight: 600, color: "#0f172a", fontFamily: "'Inter', sans-serif" }}>{v || "—"}</div>
+    </div>
+  );
+  const inputStyle = { padding: "9px 12px", borderRadius: 10, border: "1.5px solid #e2e8f0", fontFamily: "'Inter', sans-serif", fontSize: 13, outline: "none", color: "#0f172a", background: "#f8fafc", boxSizing: "border-box" };
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.75)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 999, padding: 16 }}>
+      <div style={{ background: "#fff", borderRadius: 20, padding: 32, maxWidth: 620, width: "100%", boxShadow: "0 30px 80px rgba(0,0,0,0.3)", maxHeight: "92vh", overflowY: "auto" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
+          <div>
+            <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 12, color: "#64748b", marginBottom: 4 }}>NUMUNE DETAYI</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <KaynakBadge kaynak={kayitKaynagi(record)} />
+              <h3 style={{ margin: 0, fontFamily: "'Inter', sans-serif", fontSize: 22, color: "#0f172a" }}>{record.kayitAdi}</h3>
+            </div>
+          </div>
+          <button onClick={onClose} style={{ background: "none", border: "none", fontSize: 22, cursor: "pointer", color: "#94a3b8" }}>✕</button>
+        </div>
+
+        {ozet.gecis && (
+          <div style={{ background: "#fffbeb", border: "1.5px solid #fde68a", borderRadius: 12, padding: "12px 16px", marginBottom: 18, display: "flex", alignItems: "center", gap: 10 }}>
+            <span style={{ fontSize: 20 }}>⏭️</span>
+            <div style={{ fontSize: 13, color: "#92400e" }}><b>{ozet.tamamlanan.map(a => a.tur).join(", ")}</b> tamamlandı — sıradaki: <b>{ozet.bekleyen.map(a => a.tur).join(", ")}</b> bekliyor.</div>
+          </div>
+        )}
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 18 }}>
+          {infoCard("Kimden Geldi", record.kimden)}
+          {infoCard("Numune Adı / Cinsi", record.numuneAdi)}
+          {infoCard("Firma Örnek Kodu", record.ornekKodu)}
+          {infoCard("Ürün / Alt Ürün Kodu", record.urunKodu)}
+          {infoCard("Tarih", record.tarih)}
+          {infoCard("Giren", record.girenKisi)}
+        </div>
+
+        <div style={{ display: "flex", gap: 10, marginBottom: 18, flexWrap: "wrap" }}>
+          <StatusBadge status={kayitDurumu(record)} />
+          {record.oncelik && <PriorityBadge priority={record.oncelik} />}
+        </div>
+
+        {record.notlar && <div style={{ background: "#fffbeb", borderRadius: 10, padding: "12px 14px", marginBottom: 18, fontSize: 13, color: "#78350f", fontFamily: "'Inter', sans-serif" }}>📝 {record.notlar}</div>}
+
+        {/* ALT NUMUNELER */}
+        <div style={{ marginBottom: 18 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: 1, marginBottom: 10 }}>ALT NUMUNELER</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {alt.length === 0 && <div style={{ fontSize: 12, color: "#94a3b8" }}>Alt numune yok. Aşağıdan ekleyebilirsin (ör. A = Distilasyon, B = Ekstraksiyon).</div>}
+            {alt.map((a, i) => (
+              <div key={i} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ flexShrink: 0, minWidth: 80, padding: "8px 10px", borderRadius: 9, background: "#f5f3ff", color: "#6d28d9", fontSize: 12, fontWeight: 800, textAlign: "center" }}>{altKod(record, i)}</span>
+                <input value={a.islem} onChange={e => setAltIslem(i, e.target.value)} placeholder="İşlem (ör. Distilasyon)" style={{ ...inputStyle, flex: 1 }} />
+                <button onClick={() => removeAlt(i)} title="Kaldır" style={{ flexShrink: 0, background: "none", border: "none", cursor: "pointer", color: "#ef4444", fontSize: 18, padding: "2px 6px" }}>×</button>
+              </div>
+            ))}
+          </div>
+          <button onClick={addAlt} style={{ marginTop: 8, padding: "8px 14px", borderRadius: 9, border: "1.5px dashed #c4b5fd", background: "#faf5ff", color: "#6d28d9", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>+ Alt Numune Ekle</button>
+        </div>
+
+        {/* AŞAMA PLANLARI */}
+        <div style={{ marginBottom: 18 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", fontFamily: "'Inter', sans-serif", letterSpacing: 1, marginBottom: 12 }}>ANALİZ AŞAMA PLANLARI</div>
+          {(record.analizler || []).map((a, ti) => {
+            const s = turStyle(a.tur);
+            const done = (a.adimlar || []).filter(x => x.tamam).length;
+            const total = (a.adimlar || []).length;
+            const pct = total ? Math.round((done / total) * 100) : 0;
+            return (
+              <div key={ti} style={{ border: "1.5px solid #e2e8f0", borderRadius: 14, padding: 16, marginBottom: 12 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ width: 22, height: 22, borderRadius: 7, background: s.bg, color: s.color, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 800 }}>{ti + 1}</span>
+                    <TurBadge tur={a.tur} /><StatusBadge status={a.durum} />
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ fontSize: 11, color: "#64748b", fontWeight: 700 }}>{done}/{total} · %{pct}</span>
+                    <select value={a.durum} onChange={e => setAnalizDurum(ti, e.target.value)} style={{ padding: "4px 8px", borderRadius: 8, border: "1.5px solid #e2e8f0", fontSize: 11, color: "#334155", background: "#f8fafc", cursor: "pointer" }}>
+                      {STATUSES.map(st => <option key={st}>{st}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <div style={{ background: "#f1f5f9", borderRadius: 99, height: 6, overflow: "hidden", marginBottom: 12 }}>
+                  <div style={{ width: `${pct}%`, background: s.color, height: "100%", borderRadius: 99, transition: "width 0.3s ease" }} />
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  {(a.adimlar || []).map((adim, si) => (
+                    <label key={si} style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 10px", borderRadius: 8, cursor: "pointer", background: adim.tamam ? "#f0fdf4" : "transparent" }}>
+                      <span style={{ width: 18, height: 18, borderRadius: 5, border: "1.5px solid", borderColor: adim.tamam ? "#22c55e" : "#cbd5e1", background: adim.tamam ? "#22c55e" : "#fff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{adim.tamam && <span style={{ color: "#fff", fontSize: 11, lineHeight: 1 }}>✓</span>}</span>
+                      <input type="checkbox" checked={adim.tamam} onChange={() => toggleAdim(ti, si)} style={{ display: "none" }} />
+                      <span style={{ fontSize: 13, color: adim.tamam ? "#15803d" : "#334155", textDecoration: adim.tamam ? "line-through" : "none", fontWeight: adim.tamam ? 600 : 500 }}>{si + 1}. {adim.ad}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* DOSYALAR */}
+        <div style={{ marginBottom: 18 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: 1 }}>DOSYALAR & FOTOĞRAFLAR</div>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 8, border: "1.5px dashed #c4b5fd", background: "#f5f3ff", color: "#6d28d9", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>📎 Ekle<input type="file" multiple onChange={onFiles} style={{ display: "none" }} /></label>
+          </div>
+          {(record.dosyalar || []).length === 0 ? (<div style={{ fontSize: 12, color: "#94a3b8" }}>Henüz dosya eklenmedi.</div>) : (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+              {record.dosyalar.map((d, i) => (
+                <div key={i} style={{ position: "relative", width: 88, textAlign: "center" }}>
+                  <a href={imgSrc(d)} download={d.ad} target="_blank" rel="noreferrer" style={{ textDecoration: "none" }}>
+                    {isImage(d) ? <img src={imgSrc(d)} alt={d.ad} style={{ width: 88, height: 88, objectFit: "cover", borderRadius: 10, border: "1px solid #e2e8f0" }} /> : <div style={{ width: 88, height: 88, borderRadius: 10, border: "1px solid #e2e8f0", background: "#f8fafc", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 28 }}>📄</div>}
+                  </a>
+                  <button onClick={() => removeDosya(i)} style={{ position: "absolute", top: -6, right: -6, width: 20, height: 20, borderRadius: "50%", border: "none", background: "#ef4444", color: "#fff", cursor: "pointer", fontSize: 12, lineHeight: 1 }}>×</button>
+                  <div style={{ fontSize: 9, color: "#64748b", marginTop: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.ad}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div style={{ display: "flex", gap: 10 }}>
+          <button onClick={onPrint} style={{ flex: 1, padding: "12px 0", borderRadius: 10, border: "none", background: "linear-gradient(135deg,#5b21b6,#8b5cf6)", color: "#fff", fontFamily: "'Inter', sans-serif", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>🖨️ ETİKET</button>
+          <button onClick={() => onDelete(record)} style={{ flex: 1, padding: "12px 0", borderRadius: 10, border: "1.5px solid #fecaca", background: "#fef2f2", color: "#b91c1c", fontFamily: "'Inter', sans-serif", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>🗑️ SİL</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── BEKLEYEN İŞLER ──────────────────────────────────────────────────────────
+function BekleyenIslerSayfasi({ records, onOpen }) {
+  const items = records.map(r => ({ r, ozet: analizDurumOzeti(r) })).filter(x => x.ozet.hasBekleyen);
+  const gecis = items.filter(x => x.ozet.gecis);
+  const digerleri = items.filter(x => !x.ozet.gecis);
+  const kart = (x, vurgulu) => {
+    const { r, ozet } = x;
+    return (
+      <div key={r.id} onClick={() => onOpen(r)} style={{ background: "#fff", borderRadius: 14, padding: "16px 18px", boxShadow: "0 2px 12px rgba(0,0,0,0.06)", cursor: "pointer", borderLeft: `4px solid ${vurgulu ? "#f59e0b" : "#8b5cf6"}`, marginBottom: 12 }}
+        onMouseEnter={e => e.currentTarget.style.background = "#faf5ff"} onMouseLeave={e => e.currentTarget.style.background = "#fff"}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 8 }}>
+          <div>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}><KaynakBadge kaynak={kayitKaynagi(r)} /><span style={{ fontSize: 12, color: "#6d28d9", fontWeight: 800 }}>{r.kayitAdi}</span></div>
+            <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a", marginTop: 2 }}>{r.numuneAdi || "—"}</div>
+            <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>👤 {r.kimden}{r.tarih ? ` · 📅 ${r.tarih}` : ""}</div>
+          </div>
+          {r.oncelik && <PriorityBadge priority={r.oncelik} />}
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 12 }}>
+          {ozet.tamamlanan.map(a => (<span key={a.tur} style={{ display: "inline-flex", alignItems: "center", gap: 5, background: "#dcfce7", color: "#15803d", padding: "3px 10px", borderRadius: 20, fontSize: 11, fontWeight: 700 }}>✓ {a.tur} bitti</span>))}
+          {ozet.bekleyen.map(a => (<span key={a.tur} style={{ display: "inline-flex", alignItems: "center", gap: 5, background: "#fef9c3", color: "#854d0e", padding: "3px 10px", borderRadius: 20, fontSize: 11, fontWeight: 700 }}>⏳ {a.tur} bekliyor</span>))}
+        </div>
+      </div>
+    );
+  };
+  return (
+    <div style={{ maxWidth: 900, margin: "0 auto", padding: 24 }}>
+      <div style={{ marginBottom: 20 }}>
+        <h2 style={{ fontFamily: "'Inter', sans-serif", fontSize: 26, fontWeight: 800, color: "#0f172a", margin: 0 }}>Bekleyen İşler</h2>
+        <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 4 }}>{items.length} örnekte tamamlanmamış analiz var</div>
+      </div>
+      {items.length === 0 ? (
+        <div style={{ background: "#fff", borderRadius: 16, padding: 48, textAlign: "center", color: "#94a3b8", boxShadow: "0 2px 12px rgba(0,0,0,0.05)" }}><div style={{ fontSize: 40, marginBottom: 10 }}>✅</div>Bekleyen iş yok — tüm analizler tamamlanmış görünüyor.</div>
+      ) : (
+        <>
+          {gecis.length > 0 && (<div style={{ marginBottom: 24 }}><div style={{ fontSize: 12, fontWeight: 800, color: "#b45309", letterSpacing: 1, marginBottom: 12, display: "flex", alignItems: "center", gap: 8 }}>⏭️ SIRADAKİ ANALİZE GEÇİLECEK ({gecis.length})</div>{gecis.map(x => kart(x, true))}</div>)}
+          {digerleri.length > 0 && (<div><div style={{ fontSize: 12, fontWeight: 800, color: "#6d28d9", letterSpacing: 1, marginBottom: 12 }}>⏳ DEVAM EDEN / BEKLEYEN ({digerleri.length})</div>{digerleri.map(x => kart(x, false))}</div>)}
+        </>
+      )}
+    </div>
+  );
+}
+
+// ─── KİŞİLER SAYFASI ─────────────────────────────────────────────────────────
+function KisilerSayfasi({ kisiler, setKisiler }) {
+  const [search, setSearch] = useState("");
+  const [editItem, setEditItem] = useState(null);
+  const [showNew, setShowNew] = useState(false);
+  const [confirm, setConfirm] = useState(null);
+  const emptyForm = { id: "", ad: "", telefon: "", eposta: "", notlar: "" };
+  const [form, setForm] = useState(emptyForm);
+  const [newForm, setNewForm] = useState(emptyForm);
+  const setF = (k, v) => setForm(f => ({ ...f, [k]: v }));
+  const setNF = (k, v) => setNewForm(f => ({ ...f, [k]: v }));
+  const nextKisiId = () => { let max = 0; kisiler.forEach(k => { const m = (k.id || "").match(/K-(\d+)/); if (m) max = Math.max(max, parseInt(m[1], 10)); }); return "K-" + String(max + 1).padStart(3, "0"); };
+  const openEdit = (k) => { setForm({ ...k }); setEditItem(k.id); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  const cancelEdit = () => { setForm(emptyForm); setEditItem(null); };
+  const handleSave = () => { if (!form.ad.trim()) return alert("Ad zorunludur."); setKisiler(ks => ks.map(k => k.id === editItem ? { ...form } : k)); cancelEdit(); };
+  const handleNewSave = () => { if (!newForm.ad.trim()) return alert("Ad zorunludur."); setKisiler(ks => [...ks, { ...newForm, id: nextKisiId() }]); setNewForm(emptyForm); setShowNew(false); };
+  const handleDelete = (id) => { setKisiler(ks => ks.filter(k => k.id !== id)); setConfirm(null); };
+  const filtered = kisiler.filter(k => [k.ad, k.telefon, k.eposta, k.notlar].join(" ").toLowerCase().includes(search.toLowerCase()));
+  const inputStyle = { padding: "10px 12px", borderRadius: 10, border: "1.5px solid #e2e8f0", fontFamily: "'Inter', sans-serif", fontSize: 13, outline: "none", color: "#0f172a", background: "#f8fafc", width: "100%", boxSizing: "border-box" };
+  const labelStyle = { fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: 1, textTransform: "uppercase", display: "block", marginBottom: 6 };
+  const fields = [
+    { key: "ad", label: "Ad Soyad *", placeholder: "Örn. Süleyman Yur", full: false },
+    { key: "telefon", label: "Telefon", placeholder: "+90 5xx xxx xx xx", full: false },
+    { key: "eposta", label: "E-Posta", placeholder: "ornek@mail.com", full: false },
+    { key: "notlar", label: "Notlar", placeholder: "Ek not...", full: true },
+  ];
+  return (
+    <div style={{ maxWidth: 1000, margin: "0 auto", padding: 24 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24, flexWrap: "wrap", gap: 12 }}>
+        <div><h2 style={{ fontFamily: "'Inter', sans-serif", fontSize: 26, fontWeight: 800, color: "#0f172a", margin: 0 }}>Kişiler</h2><div style={{ fontSize: 11, color: "#94a3b8", marginTop: 4 }}>{kisiler.length} kayıtlı kişi · numuneyi gönderenler</div></div>
+        <button onClick={() => setShowNew(true)} style={{ padding: "11px 20px", borderRadius: 12, border: "none", background: "linear-gradient(135deg,#5b21b6,#8b5cf6)", color: "#fff", fontFamily: "'Inter', sans-serif", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>+ YENİ KİŞİ</button>
+      </div>
+      {editItem && (
+        <div style={{ background: "#fff", borderRadius: 16, padding: 28, boxShadow: "0 2px 12px rgba(0,0,0,0.06)", marginBottom: 28, border: "2px solid #8b5cf6" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}><h3 style={{ margin: 0, fontFamily: "'Inter', sans-serif", fontSize: 16, fontWeight: 800, color: "#6d28d9" }}>✏️ Düzenleniyor: {form.ad}</h3><button onClick={cancelEdit} style={{ background: "none", border: "none", fontSize: 13, cursor: "pointer", color: "#94a3b8", fontWeight: 600 }}>İptal ✕</button></div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+            {fields.map(f => (<div key={f.key} style={{ gridColumn: f.full ? "1/-1" : "auto" }}><label style={labelStyle}>{f.label}</label>{f.key === "notlar" ? <textarea value={form[f.key]} onChange={e => setF(f.key, e.target.value)} style={{ ...inputStyle, height: 72, resize: "none" }} placeholder={f.placeholder} /> : <input value={form[f.key]} onChange={e => setF(f.key, e.target.value)} style={inputStyle} placeholder={f.placeholder} />}</div>))}
+          </div>
+          <button onClick={handleSave} style={{ marginTop: 20, padding: "12px 32px", borderRadius: 12, border: "none", background: "linear-gradient(135deg,#5b21b6,#8b5cf6)", color: "#fff", fontFamily: "'Inter', sans-serif", fontSize: 14, fontWeight: 700, cursor: "pointer" }}>GÜNCELLE</button>
+        </div>
+      )}
+      <div style={{ background: "#fff", borderRadius: 12, padding: 14, marginBottom: 16, boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}><input value={search} onChange={e => setSearch(e.target.value)} placeholder="🔍 Ad, telefon veya e-posta ile ara..." style={inputStyle} /></div>
+      <div style={{ background: "#fff", borderRadius: 16, boxShadow: "0 2px 12px rgba(0,0,0,0.05)", overflow: "hidden" }}>
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <thead><tr style={{ background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>{["Ad Soyad", "Telefon", "E-Posta", "Notlar", "İşlem"].map(h => (<th key={h} style={{ padding: "12px 16px", textAlign: "left", fontSize: 10, color: "#94a3b8", letterSpacing: 1.5, fontWeight: 700, whiteSpace: "nowrap" }}>{h}</th>))}</tr></thead>
+            <tbody>
+              {filtered.length === 0 ? (<tr><td colSpan={5} style={{ textAlign: "center", padding: 48, color: "#94a3b8", fontSize: 14 }}>{kisiler.length === 0 ? "Henüz kişi eklenmedi." : "Arama sonucu bulunamadı."}</td></tr>) : filtered.map((k, i) => (
+                <tr key={k.id} style={{ borderBottom: "1px solid #f1f5f9", background: editItem === k.id ? "#faf5ff" : i % 2 === 0 ? "#fff" : "#fafbfc" }}>
+                  <td style={{ padding: "12px 16px", fontWeight: 700, color: "#0f172a", fontSize: 13 }}>{k.ad}</td>
+                  <td style={{ padding: "12px 16px", fontSize: 12, color: "#475569" }}>{k.telefon || "—"}</td>
+                  <td style={{ padding: "12px 16px", fontSize: 12, color: "#7c3aed" }}>{k.eposta || "—"}</td>
+                  <td style={{ padding: "12px 16px", fontSize: 12, color: "#64748b" }}>{k.notlar || "—"}</td>
+                  <td style={{ padding: "12px 16px" }}><div style={{ display: "flex", gap: 6 }}><button onClick={() => openEdit(k)} style={actBtn("#f5f3ff", "#6d28d9")} title="Düzenle">✏️</button><button onClick={() => setConfirm(k.id)} style={actBtn("#fee2e2", "#b91c1c")} title="Sil">🗑️</button></div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {showNew && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.75)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: 16 }}>
+          <div style={{ background: "#fff", borderRadius: 20, padding: 32, maxWidth: 520, width: "100%", boxShadow: "0 30px 80px rgba(0,0,0,0.3)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}><h3 style={{ margin: 0, fontFamily: "'Inter', sans-serif", fontSize: 20, fontWeight: 800, color: "#0f172a" }}>Yeni Kişi</h3><button onClick={() => { setShowNew(false); setNewForm(emptyForm); }} style={{ background: "none", border: "none", fontSize: 22, cursor: "pointer", color: "#94a3b8" }}>✕</button></div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+              {fields.map(f => (<div key={f.key} style={{ gridColumn: f.full ? "1/-1" : "auto" }}><label style={labelStyle}>{f.label}</label>{f.key === "notlar" ? <textarea value={newForm[f.key]} onChange={e => setNF(f.key, e.target.value)} style={{ ...inputStyle, height: 72, resize: "none" }} placeholder={f.placeholder} /> : <input value={newForm[f.key]} onChange={e => setNF(f.key, e.target.value)} style={inputStyle} placeholder={f.placeholder} />}</div>))}
+            </div>
+            <button onClick={handleNewSave} style={{ width: "100%", marginTop: 20, padding: "14px 0", borderRadius: 12, border: "none", background: "linear-gradient(135deg,#5b21b6,#8b5cf6)", color: "#fff", fontFamily: "'Inter', sans-serif", fontSize: 15, fontWeight: 700, cursor: "pointer" }}>KAYDET</button>
+          </div>
+        </div>
+      )}
+      {confirm && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.75)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1100 }}>
+          <div style={{ background: "#fff", borderRadius: 16, padding: 32, maxWidth: 360, width: "90%", boxShadow: "0 20px 60px rgba(0,0,0,0.25)", textAlign: "center" }}>
+            <div style={{ fontSize: 40, marginBottom: 12 }}>🗑️</div><h3 style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 800, color: "#0f172a" }}>Kişiyi Sil</h3><p style={{ fontSize: 13, color: "#64748b", marginBottom: 24 }}>Bu kişi kalıcı olarak silinecek.</p>
+            <div style={{ display: "flex", gap: 10 }}><button onClick={() => setConfirm(null)} style={{ flex: 1, padding: "11px", borderRadius: 10, border: "1.5px solid #e2e8f0", background: "#f8fafc", color: "#475569", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>İptal</button><button onClick={() => handleDelete(confirm)} style={{ flex: 1, padding: "11px", borderRadius: 10, border: "none", background: "#ef4444", color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>Sil</button></div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── EYE INPUT ───────────────────────────────────────────────────────────────
+function EyeInput({ value, onChange, onKeyDown, style, placeholder }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div style={{ position: "relative" }}>
+      <input type={show ? "text" : "password"} value={value} onChange={onChange} onKeyDown={onKeyDown} placeholder={placeholder} style={{ ...style, paddingRight: 40 }} />
+      <button onClick={() => setShow(s => !s)} type="button" style={{ position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", padding: 2, color: show ? "#8b5cf6" : "#94a3b8", display: "flex", alignItems: "center" }}>
+        {show ? (<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" /><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" /><line x1="1" y1="1" x2="23" y2="23" /></svg>) : (<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></svg>)}
+      </button>
+    </div>
+  );
+}
+
+// ─── ŞİFRE DEĞİŞTİR ──────────────────────────────────────────────────────────
+function SifreDegistirSayfasi({ currentUser, setUsers, onBack }) {
+  const [mevcut, setMevcut] = useState("");
+  const [yeni, setYeni] = useState("");
+  const [yeniTekrar, setYeniTekrar] = useState("");
+  const [mesaj, setMesaj] = useState(null);
+  const handleSave = () => {
+    if (mevcut !== currentUser.password) { setMesaj({ type: "error", text: "Mevcut şifre hatalı." }); return; }
+    if (yeni.length < 4) { setMesaj({ type: "error", text: "Yeni şifre en az 4 karakter olmalıdır." }); return; }
+    if (yeni !== yeniTekrar) { setMesaj({ type: "error", text: "Yeni şifreler eşleşmiyor." }); return; }
+    setUsers(us => us.map(u => u.id === currentUser.id ? { ...u, password: yeni } : u));
+    currentUser.password = yeni;
+    setMesaj({ type: "success", text: "Şifreniz başarıyla güncellendi!" });
+    setMevcut(""); setYeni(""); setYeniTekrar("");
+  };
+  const inp = { width: "100%", padding: "11px 14px", borderRadius: 10, border: "1.5px solid #e2e8f0", fontFamily: "'Inter',sans-serif", fontSize: 13, outline: "none", color: "#0f172a", background: "#f8fafc", boxSizing: "border-box" };
+  const lbl = { fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: 1, textTransform: "uppercase", display: "block", marginBottom: 6 };
+  return (
+    <div style={{ maxWidth: 480, margin: "40px auto", padding: 24 }}>
+      <button onClick={onBack} style={{ display: "flex", alignItems: "center", background: "none", border: "none", cursor: "pointer", color: "#64748b", marginBottom: 24, padding: 0 }}><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="19" y1="12" x2="5" y2="12" /><polyline points="12 19 5 12 12 5" /></svg></button>
+      <h2 style={{ fontFamily: "'Inter',sans-serif", fontSize: 24, fontWeight: 800, color: "#0f172a", margin: "0 0 6px" }}>Şifre Değiştir</h2>
+      <p style={{ fontSize: 13, color: "#94a3b8", marginBottom: 28 }}>{currentUser.name} hesabı için şifre güncelleme</p>
+      <div style={{ background: "#fff", borderRadius: 16, padding: 28, boxShadow: "0 2px 20px rgba(0,0,0,0.07)" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div><label style={lbl}>Mevcut Şifre</label><EyeInput value={mevcut} onChange={e => setMevcut(e.target.value)} style={inp} placeholder="••••••••" /></div>
+          <div><label style={lbl}>Yeni Şifre</label><EyeInput value={yeni} onChange={e => setYeni(e.target.value)} style={inp} placeholder="••••••••" /></div>
+          <div><label style={lbl}>Yeni Şifre (Tekrar)</label><EyeInput value={yeniTekrar} onChange={e => setYeniTekrar(e.target.value)} style={inp} placeholder="••••••••" /></div>
+        </div>
+        {mesaj && <div style={{ marginTop: 16, padding: "11px 14px", borderRadius: 10, fontSize: 13, fontWeight: 600, background: mesaj.type === "success" ? "#dcfce7" : "#fee2e2", color: mesaj.type === "success" ? "#15803d" : "#b91c1c" }}>{mesaj.text}</div>}
+        <button onClick={handleSave} style={{ width: "100%", marginTop: 20, padding: "13px", borderRadius: 12, border: "none", background: "linear-gradient(135deg,#5b21b6,#8b5cf6)", color: "#fff", fontFamily: "'Inter',sans-serif", fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Şifreyi Güncelle</button>
+      </div>
+    </div>
+  );
+}
+
+// ─── 6 NOKTALI SÜRÜKLE TUTAMACI ──────────────────────────────────────────────
+function DragHandle() {
+  return (<svg width="12" height="18" viewBox="0 0 12 18" style={{ display: "block", flexShrink: 0 }}>{[3, 9].map(cx => [4, 9, 14].map(cy => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="1.6" fill="#94a3b8" />))}</svg>);
+}
+
+// ─── YÖNETİM PANELİ ──────────────────────────────────────────────────────────
+function AdminPanel({ deneyTipleri, setDeneyTipleri, stepTemplates, setStepTemplates, adminPassword, onBackup, onRestore }) {
+  const [newType, setNewType] = useState("");
+  const [confirmType, setConfirmType] = useState(null);
+  const [silSifre, setSilSifre] = useState("");
+  const [silHata, setSilHata] = useState("");
+  const [stepSearch, setStepSearch] = useState("");
+  const [selectedTur, setSelectedTur] = useState(deneyTipleri[0] || "");
+  const [newStepText, setNewStepText] = useState("");
+  const [dragIdx, setDragIdx] = useState(null);
+  const [dragOverIdx, setDragOverIdx] = useState(null);
+  const activeTur = deneyTipleri.includes(selectedTur) ? selectedTur : (deneyTipleri[0] || "");
+  const steps = stepTemplates[activeTur] || [];
+  const filteredTypes = deneyTipleri.filter(t => t.toLowerCase().includes(stepSearch.toLowerCase()));
+  const addType = () => { const t = newType.trim(); if (t && !deneyTipleri.includes(t)) { setDeneyTipleri(d => [...d, t]); setStepTemplates(s => ({ ...s, [t]: s[t] || [...DEFAULT_STEPS] })); setSelectedTur(t); setNewType(""); } };
+  const removeType = (t) => { setDeneyTipleri(d => d.filter(x => x !== t)); setStepTemplates(s => { const c = { ...s }; delete c[t]; return c; }); if (selectedTur === t) setSelectedTur(""); };
+  const askRemoveType = (t) => { setConfirmType(t); setSilSifre(""); setSilHata(""); };
+  const onSilConfirm = () => { if (silSifre !== adminPassword) { setSilHata("Admin şifresi hatalı."); return; } removeType(confirmType); setConfirmType(null); setSilSifre(""); setSilHata(""); };
+  const addStep = () => { const s = newStepText.trim(); if (!s || !activeTur) return; setStepTemplates(st => ({ ...st, [activeTur]: [...(st[activeTur] || []), s] })); setNewStepText(""); };
+  const removeStep = (i) => setStepTemplates(st => ({ ...st, [activeTur]: (st[activeTur] || []).filter((_, j) => j !== i) }));
+  const reorder = (to) => {
+    if (dragIdx === null || dragIdx === to) { setDragIdx(null); setDragOverIdx(null); return; }
+    setStepTemplates(st => { const arr = [...(st[activeTur] || [])]; const [m] = arr.splice(dragIdx, 1); arr.splice(to, 0, m); return { ...st, [activeTur]: arr }; });
+    setDragIdx(null); setDragOverIdx(null);
+  };
+  const s = turStyle(activeTur);
+  return (
+    <div style={{ padding: 24, maxWidth: 820, margin: "0 auto" }}>
+      <h2 style={{ fontFamily: "'Inter', sans-serif", fontSize: 26, color: "#0f172a", marginBottom: 24 }}>⚙️ Yönetim Paneli</h2>
+      <div style={{ background: "#fff", borderRadius: 16, padding: 24, boxShadow: "0 4px 20px rgba(0,0,0,0.06)", marginBottom: 24 }}>
+        <h3 style={{ fontFamily: "'Inter', sans-serif", fontSize: 18, color: "#0f172a", marginBottom: 6 }}>Yedekleme</h3>
+        <p style={{ fontSize: 12, color: "#94a3b8", marginBottom: 14 }}>Tüm kayıtları, kişileri ve fotoğrafları tek dosyaya indir; gerektiğinde o dosyadan geri yükle.</p>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <button onClick={onBackup} style={{ padding: "10px 18px", borderRadius: 10, border: "none", background: "linear-gradient(135deg,#5b21b6,#8b5cf6)", color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>⬇️ Yedek Al (indir)</button>
+          <label style={{ padding: "10px 18px", borderRadius: 10, border: "1.5px solid #e2e8f0", background: "#f8fafc", color: "#475569", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>↩️ Geri Yükle<input type="file" accept="application/json" onChange={e => { if (e.target.files[0]) onRestore(e.target.files[0]); e.target.value = ""; }} style={{ display: "none" }} /></label>
+        </div>
+      </div>
+      <div style={{ background: "#fff", borderRadius: 16, padding: 24, boxShadow: "0 4px 20px rgba(0,0,0,0.06)", marginBottom: 24 }}>
+        <h3 style={{ fontFamily: "'Inter', sans-serif", fontSize: 18, color: "#0f172a", marginBottom: 16 }}>Analiz Türleri</h3>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+          {deneyTipleri.map(t => { const st = turStyle(t); return (<span key={t} style={{ display: "flex", alignItems: "center", gap: 6, background: st.bg, color: st.color, padding: "6px 12px", borderRadius: 8, fontSize: 13, fontWeight: 700 }}>{t}<button onClick={() => askRemoveType(t)} style={{ background: "none", border: "none", cursor: "pointer", color: st.color, opacity: 0.6, fontSize: 14, padding: 0, lineHeight: 1 }}>×</button></span>); })}
+        </div>
+        <div style={{ display: "flex", gap: 8 }}><input value={newType} onChange={e => setNewType(e.target.value)} onKeyDown={e => e.key === "Enter" && addType()} placeholder="Yeni analiz türü (örn. FT-IR)" style={{ flex: 1, padding: "9px 12px", borderRadius: 9, border: "1.5px solid #e2e8f0", fontSize: 13, outline: "none" }} /><button onClick={addType} style={{ padding: "9px 20px", borderRadius: 9, border: "none", background: "#6d28d9", color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>Ekle</button></div>
+      </div>
+
+      {confirmType && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.75)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1100, padding: 16 }}>
+          <div style={{ background: "#fff", borderRadius: 16, padding: 28, maxWidth: 360, width: "100%", boxShadow: "0 20px 60px rgba(0,0,0,0.25)", textAlign: "center" }}>
+            <div style={{ fontSize: 40, marginBottom: 12 }}>🗑️</div>
+            <h3 style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 800, color: "#0f172a" }}>Analiz Türünü Sil</h3>
+            <p style={{ fontSize: 13, color: "#64748b", marginBottom: 16 }}><b>{confirmType}</b> türünü silmek istediğinize emin misiniz? Bu türün aşama şablonu da silinir.</p>
+            <div style={{ textAlign: "left", marginBottom: 16 }}>
+              <label style={{ fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: 1, display: "block", marginBottom: 6 }}>ADMİN ŞİFRESİ</label>
+              <EyeInput value={silSifre} onChange={e => { setSilSifre(e.target.value); setSilHata(""); }} onKeyDown={e => e.key === "Enter" && onSilConfirm()} placeholder="Silmek için admin şifresi" style={{ width: "100%", boxSizing: "border-box", padding: "11px 14px", borderRadius: 10, border: `1.5px solid ${silHata ? "#fca5a5" : "#e2e8f0"}`, fontSize: 13, outline: "none", background: "#f8fafc", color: "#0f172a", fontFamily: "'Inter', sans-serif" }} />
+              {silHata && <div style={{ color: "#b91c1c", fontSize: 12, marginTop: 8, fontWeight: 600 }}>{silHata}</div>}
+            </div>
+            <div style={{ display: "flex", gap: 10 }}><button onClick={() => { setConfirmType(null); setSilSifre(""); setSilHata(""); }} style={{ flex: 1, padding: "11px", borderRadius: 10, border: "1.5px solid #e2e8f0", background: "#f8fafc", color: "#475569", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>Vazgeç</button><button onClick={onSilConfirm} style={{ flex: 1, padding: "11px", borderRadius: 10, border: "none", background: "#dc2626", color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>Evet, Sil</button></div>
+          </div>
+        </div>
+      )}
+
+      <div style={{ background: "#fff", borderRadius: 16, padding: 24, boxShadow: "0 4px 20px rgba(0,0,0,0.06)" }}>
+        <h3 style={{ fontFamily: "'Inter', sans-serif", fontSize: 18, color: "#0f172a", marginBottom: 6 }}>Aşama Şablonları</h3>
+        <p style={{ fontSize: 12, color: "#94a3b8", marginBottom: 16 }}>Bir analiz türü seçin, aşağıda o analizin varsayılan aşamalarını düzenleyin. Yeni kayıtta bu adımlar otomatik uygulanır.</p>
+        <input value={stepSearch} onChange={e => setStepSearch(e.target.value)} placeholder="🔍 Analiz türü ara..." style={{ width: "100%", boxSizing: "border-box", padding: "10px 12px", borderRadius: 10, border: "1.5px solid #e2e8f0", fontSize: 13, outline: "none", marginBottom: 10 }} />
+        <div style={{ maxHeight: 180, overflowY: "auto", border: "1.5px solid #e2e8f0", borderRadius: 12, padding: 6, marginBottom: 20 }}>
+          {filteredTypes.length === 0 ? (<div style={{ padding: "16px", textAlign: "center", fontSize: 13, color: "#94a3b8" }}>Sonuç yok</div>) : filteredTypes.map(t => {
+            const sel = t === activeTur; const cnt = (stepTemplates[t] || []).length;
+            return (<div key={t} onClick={() => setSelectedTur(t)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderRadius: 9, cursor: "pointer", background: sel ? "#f5f3ff" : "transparent", border: `1.5px solid ${sel ? "#8b5cf6" : "transparent"}`, marginBottom: 2 }} onMouseEnter={e => { if (!sel) e.currentTarget.style.background = "#f8fafc"; }} onMouseLeave={e => { if (!sel) e.currentTarget.style.background = "transparent"; }}><span style={{ fontSize: 13, fontWeight: sel ? 800 : 600, color: sel ? "#6d28d9" : "#334155" }}>{t}</span><span style={{ fontSize: 11, color: "#94a3b8", fontWeight: 600 }}>{cnt} aşama ›</span></div>);
+          })}
+        </div>
+        {!activeTur ? (<div style={{ padding: 24, textAlign: "center", fontSize: 13, color: "#94a3b8", background: "#f8fafc", borderRadius: 12 }}>Düzenlemek için yukarıdan bir analiz türü seçin.</div>) : (
+          <div style={{ background: "#f8fafc", borderRadius: 14, padding: 18 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}><span style={{ background: s.bg, color: s.color, padding: "4px 12px", borderRadius: 8, fontSize: 14, fontWeight: 800 }}>{activeTur}</span><span style={{ fontSize: 12, color: "#94a3b8" }}>{steps.length} aşama · sürükleyerek sırala</span></div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 14 }}>
+              {steps.map((st, i) => (
+                <div key={i} draggable onDragStart={() => setDragIdx(i)} onDragOver={e => { e.preventDefault(); if (dragOverIdx !== i) setDragOverIdx(i); }} onDrop={e => { e.preventDefault(); reorder(i); }} onDragEnd={() => { setDragIdx(null); setDragOverIdx(null); }}
+                  style={{ display: "flex", alignItems: "center", gap: 10, background: "#fff", borderRadius: 10, padding: "9px 12px", border: `1.5px solid ${dragOverIdx === i && dragIdx !== null ? "#8b5cf6" : "#e2e8f0"}`, opacity: dragIdx === i ? 0.4 : 1, cursor: "grab", transition: "border-color 0.1s" }}>
+                  <DragHandle /><span style={{ width: 24, height: 24, borderRadius: 7, background: s.bg, color: s.color, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 800, flexShrink: 0 }}>{i + 1}</span><span style={{ flex: 1, fontSize: 13, color: "#334155", fontWeight: 600 }}>{st}</span><button onClick={() => removeStep(i)} title="Kaldır" style={{ background: "none", border: "none", cursor: "pointer", color: "#ef4444", fontSize: 16, padding: "2px 6px" }}>×</button>
+                </div>
+              ))}
+              {steps.length === 0 && <div style={{ fontSize: 12, color: "#94a3b8", padding: "8px 2px" }}>Bu analiz için aşama yok. Aşağıdan ekleyin.</div>}
+            </div>
+            <div style={{ display: "flex", gap: 8 }}><input value={newStepText} onChange={e => setNewStepText(e.target.value)} onKeyDown={e => e.key === "Enter" && addStep()} placeholder="Yeni aşama..." style={{ flex: 1, padding: "9px 12px", borderRadius: 9, border: "1.5px solid #e2e8f0", fontSize: 13, outline: "none" }} /><button onClick={addStep} style={{ padding: "9px 18px", borderRadius: 9, border: "none", background: s.color, color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}>+ Aşama</button></div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── GÜNCEL RAPOR ─────────────────────────────────────────────────────────────
+function GuncelRapor({ records }) {
+  const [periyot, setPeriyot] = useState("tumu");
+  const [ozelBas, setOzelBas] = useState("");
+  const [ozelBit, setOzelBit] = useState("");
+  const PERIYOTLAR = [
+    { key: "bu_hafta", label: "Bu Hafta" }, { key: "bu_ay", label: "Bu Ay" },
+    { key: "son3ay", label: "Son 3 Ay" }, { key: "bu_yil", label: "Bu Yıl" },
+    { key: "tumu", label: "Tüm Zamanlar" }, { key: "ozel", label: "Özel Aralık" },
+  ];
+  const getRange = () => {
+    const now = new Date();
+    if (periyot === "bu_hafta") { const bas = new Date(now); bas.setDate(now.getDate() - now.getDay() + 1); bas.setHours(0, 0, 0, 0); return { bas, bit: new Date() }; }
+    if (periyot === "bu_ay") return { bas: new Date(now.getFullYear(), now.getMonth(), 1), bit: new Date() };
+    if (periyot === "son3ay") { const bas = new Date(now); bas.setMonth(now.getMonth() - 3); return { bas, bit: new Date() }; }
+    if (periyot === "bu_yil") return { bas: new Date(now.getFullYear(), 0, 1), bit: new Date() };
+    if (periyot === "ozel" && ozelBas && ozelBit) return { bas: new Date(ozelBas), bit: new Date(ozelBit + "T23:59:59") };
+    return null;
+  };
+  const range = getRange();
+  const myRecords = range ? records.filter(r => r.tarih && new Date(r.tarih) >= range.bas && new Date(r.tarih) <= range.bit) : records;
+  const total = myRecords.length;
+  const durumlar = STATUSES.map(s => ({ label: s, count: myRecords.filter(r => kayitDurumu(r) === s).length, ...STATUS_STYLE[s] }));
+  const tipSayilari = {};
+  myRecords.forEach(r => (r.analizler || []).forEach(a => { tipSayilari[a.tur] = (tipSayilari[a.tur] || 0) + 1; }));
+  const topTipler = Object.entries(tipSayilari).sort((a, b) => b[1] - a[1]);
+  const maxTip = topTipler[0]?.[1] || 1;
+  const kisiSayilari = {};
+  myRecords.forEach(r => { if (r.kimden) kisiSayilari[r.kimden] = (kisiSayilari[r.kimden] || 0) + 1; });
+  const topKisiler = Object.entries(kisiSayilari).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const maxKisi = topKisiler[0]?.[1] || 1;
+  const devamEden = myRecords.filter(r => { const d = kayitDurumu(r); return d === "Devam Ediyor" || d === "Başladı"; }).length;
+  const tamamlanan = myRecords.filter(r => kayitDurumu(r) === "Tamamlandı").length;
+  const bekleyenGecis = myRecords.filter(r => analizDurumOzeti(r).gecis).length;
+  const card = (label, value, sub, color) => (
+    <div style={{ background: "#fff", borderRadius: 16, padding: "20px 24px", boxShadow: "0 2px 12px rgba(0,0,0,0.06)", borderLeft: `4px solid ${color}` }}>
+      <div style={{ fontSize: 12, color: "#94a3b8", fontWeight: 600, marginBottom: 6 }}>{label}</div>
+      <div style={{ fontSize: 32, fontWeight: 800, color, lineHeight: 1 }}>{value}</div>
+      {sub && <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 6 }}>{sub}</div>}
+    </div>
+  );
+  const inpStyle = { padding: "7px 12px", borderRadius: 8, border: "1.5px solid #e2e8f0", fontSize: 12, outline: "none", color: "#334155", background: "#f8fafc", colorScheme: "light" };
+  return (
+    <div style={{ maxWidth: 1100, margin: "0 auto", padding: 24 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20, flexWrap: "wrap", gap: 16 }}>
+        <div><h2 style={{ fontFamily: "'Inter',sans-serif", fontSize: 26, fontWeight: 800, color: "#0f172a", margin: 0 }}>Rapor</h2><div style={{ fontSize: 12, color: "#94a3b8", marginTop: 4 }}>{new Date().toLocaleDateString("tr-TR", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}</div></div>
+      </div>
+      <div style={{ background: "#fff", borderRadius: 14, padding: "14px 18px", boxShadow: "0 2px 12px rgba(0,0,0,0.06)", display: "flex", flexDirection: "column", gap: 10, marginBottom: 20 }}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{PERIYOTLAR.map(p => (<button key={p.key} onClick={() => setPeriyot(p.key)} style={{ padding: "6px 14px", borderRadius: 8, border: "1.5px solid", borderColor: periyot === p.key ? "#7c3aed" : "#e2e8f0", background: periyot === p.key ? "#f5f3ff" : "#f8fafc", color: periyot === p.key ? "#6d28d9" : "#64748b", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>{p.label}</button>))}</div>
+        {periyot === "ozel" && (<div style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="date" value={ozelBas} onChange={e => setOzelBas(e.target.value)} style={inpStyle} /><span style={{ color: "#94a3b8", fontSize: 12 }}>→</span><input type="date" value={ozelBit} onChange={e => setOzelBit(e.target.value)} style={inpStyle} /></div>)}
+        {range && periyot !== "ozel" && <div style={{ fontSize: 11, color: "#64748b" }}>{range.bas.toLocaleDateString("tr-TR")} — {range.bit.toLocaleDateString("tr-TR")} · <b style={{ color: "#6d28d9" }}>{total} kayıt</b></div>}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 16, marginBottom: 24 }} className="mobile-grid-2">
+        {card("Toplam Numune", total, PERIYOTLAR.find(p => p.key === periyot)?.label, "#475569")}
+        {card("Devam Eden", devamEden, "aktif analizler", "#6d28d9")}
+        {card("Tamamlanan", tamamlanan, "biten numuneler", "#15803d")}
+        {card("Geçiş Bekleyen", bekleyenGecis, "sıradaki analiz", "#d97706")}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, marginBottom: 20 }} className="mobile-grid-1">
+        <div style={{ background: "#fff", borderRadius: 16, padding: 24, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+          <h3 style={{ fontSize: 15, fontWeight: 800, color: "#0f172a", margin: "0 0 20px" }}>Durum Dağılımı</h3>
+          {total === 0 ? <div style={{ textAlign: "center", color: "#94a3b8", fontSize: 13, paddingTop: 20 }}>Bu periyotta kayıt yok</div> : durumlar.map(d => (
+            <div key={d.label} style={{ marginBottom: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }}><div style={{ display: "flex", alignItems: "center", gap: 7 }}><span style={{ width: 8, height: 8, borderRadius: "50%", background: d.dot }} /><span style={{ fontSize: 13, fontWeight: 600, color: "#334155" }}>{d.label}</span></div><span style={{ fontSize: 13, fontWeight: 800, color: "#0f172a" }}>{d.count}</span></div>
+              <div style={{ background: "#f1f5f9", borderRadius: 99, height: 8, overflow: "hidden" }}><div style={{ width: total ? `${(d.count / total) * 100}%` : "0%", background: d.dot, height: "100%", borderRadius: 99, transition: "width 0.5s ease" }} /></div>
+            </div>
+          ))}
+        </div>
+        <div style={{ background: "#fff", borderRadius: 16, padding: 24, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+          <h3 style={{ fontSize: 15, fontWeight: 800, color: "#0f172a", margin: "0 0 20px" }}>Analiz Türü Dağılımı</h3>
+          {topTipler.length === 0 ? <div style={{ textAlign: "center", color: "#94a3b8", fontSize: 13, paddingTop: 20 }}>Bu periyotta kayıt yok</div> : topTipler.map(([tip, count]) => { const st = turStyle(tip); return (
+            <div key={tip} style={{ marginBottom: 12 }}><div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}><span style={{ fontSize: 12, fontWeight: 700, color: st.color }}>{tip}</span><span style={{ fontSize: 12, fontWeight: 800, color: "#0f172a" }}>{count}</span></div><div style={{ background: "#f1f5f9", borderRadius: 99, height: 8, overflow: "hidden" }}><div style={{ width: `${(count / maxTip) * 100}%`, background: st.color, height: "100%", borderRadius: 99, transition: "width 0.5s ease" }} /></div></div>
+          ); })}
+        </div>
+      </div>
+      <div style={{ background: "#fff", borderRadius: 16, padding: 24, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+        <h3 style={{ fontSize: 15, fontWeight: 800, color: "#0f172a", margin: "0 0 20px" }}>Kişiye Göre Numune Dağılımı</h3>
+        {topKisiler.length === 0 ? <div style={{ textAlign: "center", color: "#94a3b8", fontSize: 13, paddingTop: 20 }}>Bu periyotta kayıt yok</div> : topKisiler.map(([kisi, count], i) => (
+          <div key={kisi} style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}><div style={{ width: 32, height: 32, borderRadius: "50%", background: `hsl(${265 + i * 15},55%,58%)`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 800, color: "#fff", flexShrink: 0 }}>{kisi.charAt(0)}</div><div style={{ flex: 1 }}><div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}><span style={{ fontSize: 13, fontWeight: 600, color: "#334155" }}>{kisi}</span><span style={{ fontSize: 12, color: "#6d28d9", fontWeight: 700 }}>{count} numune</span></div><div style={{ background: "#f1f5f9", borderRadius: 99, height: 6, overflow: "hidden" }}><div style={{ width: `${(count / maxKisi) * 100}%`, background: `hsl(${265 + i * 15},55%,58%)`, height: "100%", borderRadius: 99 }} /></div></div></div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ─── GALERİ YARDIMCI: etiketli select ────────────────────────────────────────
+function gLabelSelect(label, value, onChange, opts) {
+  return (
+    <div>
+      <label style={{ fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: 1, display: "block", marginBottom: 6 }}>{label}</label>
+      <select value={value} onChange={e => onChange(e.target.value)} style={{ width: "100%", boxSizing: "border-box", padding: "10px 12px", borderRadius: 10, border: "1.5px solid #e2e8f0", fontSize: 13, outline: "none", color: value ? "#0f172a" : "#94a3b8", background: "#f8fafc" }}>
+        {opts.map(([v, l]) => <option key={v} value={v} style={{ color: "#0f172a" }}>{l}</option>)}
+      </select>
+    </div>
+  );
+}
+
+// ─── GALERİ SAYFASI ──────────────────────────────────────────────────────────
+function GaleriSayfasi({ galeri, setGaleri, albumler, setAlbumler, deneyTipleri, stepTemplates, records, onGoToAnalysis }) {
+  const [filterTur, setFilterTur] = useState("");
+  const [filterAlbum, setFilterAlbum] = useState("");
+  const [detail, setDetail] = useState(null);
+  const [showNewAlbum, setShowNewAlbum] = useState(false);
+  const [newAlbumAd, setNewAlbumAd] = useState("");
+  const [buyuk, setBuyuk] = useState(false);
+  const [search, setSearch] = useState("");
+  const [filterTarih, setFilterTarih] = useState("");
+  const [menu, setMenu] = useState(null);
+  const [albumPick, setAlbumPick] = useState(null);
+  const pressTimer = useRef(null);
+  const longFired = useRef(false);
+
+  const onFiles = (e) => {
+    readFilesAsData(e.target.files, (arr) => {
+      const imgs = arr.filter(isImage);
+      if (imgs.length === 0) return;
+      const now = new Date().toISOString();
+      const yeni = imgs.map((d, k) => ({ id: "PH-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5) + k, veri: d.veri, imgId: d.imgId, ad: d.ad, not: "", tur: filterTur || "", asama: "", recordId: "", albumId: filterAlbum || "", tarih: now }));
+      setGaleri(g => [...yeni, ...g]);
+    });
+    e.target.value = "";
+  };
+  const updatePhoto = (id, patch) => setGaleri(g => g.map(p => p.id === id ? { ...p, ...patch } : p));
+  const deletePhoto = (id) => { setGaleri(g => g.filter(p => p.id !== id)); setDetail(null); };
+  const addAlbum = () => { const ad = newAlbumAd.trim(); if (!ad) return; const id = "AL-" + Date.now().toString(36); setAlbumler(a => [...a, { id, ad }]); setNewAlbumAd(""); setShowNewAlbum(false); setFilterAlbum(id); };
+  const deleteAlbum = (id) => { if (!window.confirm("Albüm silinsin mi? Fotoğraflar silinmez, sadece albümden çıkar.")) return; setAlbumler(a => a.filter(x => x.id !== id)); setGaleri(g => g.map(p => p.albumId === id ? { ...p, albumId: "" } : p)); if (filterAlbum === id) setFilterAlbum(""); };
+  const dup = (p) => { const now = new Date().toISOString(); setGaleri(g => [{ ...p, id: "PH-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), tarih: now }, ...g]); };
+  const copyPhoto = async (p) => { try { const b = await (await fetch(p.veri)).blob(); await navigator.clipboard.write([new ClipboardItem({ [b.type]: b })]); } catch { alert("Kopyalama bu cihazda desteklenmiyor."); } };
+  const sharePhoto = async (p) => { try { const b = await (await fetch(p.veri)).blob(); const f = new File([b], p.ad || "foto.png", { type: b.type || "image/png" }); if (navigator.canShare && navigator.canShare({ files: [f] })) await navigator.share({ files: [f], title: p.ad }); else if (navigator.share) await navigator.share({ title: p.ad, text: p.not || "" }); else alert("Paylaşım bu cihazda desteklenmiyor."); } catch (e) {} };
+  const openMenu = (x, y, id) => setMenu({ id, x: Math.min(x, window.innerWidth - 238), y: Math.min(y, window.innerHeight - 368), t: Date.now() });
+  const onCtx = (e, id) => { e.preventDefault(); cancelPress(); openMenu(e.clientX, e.clientY, id); };
+  const onTouchStart = (e, id) => { longFired.current = false; const t = e.touches[0]; const x = t.clientX, y = t.clientY; pressTimer.current = setTimeout(() => { longFired.current = true; openMenu(x, y, id); }, 500); };
+  const cancelPress = () => { if (pressTimer.current) { clearTimeout(pressTimer.current); pressTimer.current = null; } };
+  const onThumbClick = (id) => { if (longFired.current) { longFired.current = false; return; } setDetail(id); };
+
+  const filtered = galeri.filter(p => {
+    if (filterTur && p.tur !== filterTur) return false;
+    if (filterAlbum && p.albumId !== filterAlbum) return false;
+    if (filterTarih && (p.tarih || "").slice(0, 10) !== filterTarih) return false;
+    if (search) { const q = search.toLowerCase(); const rec = records.find(r => r.id === p.recordId); const hay = [p.not, p.tur, p.asama, p.ad, rec && rec.kayitAdi, rec && rec.numuneAdi].filter(Boolean).join(" ").toLowerCase(); if (!hay.includes(q)) return false; }
+    return true;
+  });
+  const dp = galeri.find(p => p.id === detail);
+  const aktifAlbum = albumler.find(a => a.id === filterAlbum);
+  const minW = buyuk ? 220 : 130;
+  const dpRecord = dp ? records.find(r => r.id === dp.recordId) : null;
+  const turOptions = dpRecord && (dpRecord.analizler || []).length ? dpRecord.analizler.map(a => a.tur) : deneyTipleri;
+  const dpAnaliz = dpRecord ? (dpRecord.analizler || []).find(a => a.tur === dp.tur) : null;
+  const asamaOptions = dpAnaliz ? (dpAnaliz.adimlar || []).map(a => a.ad) : (dp && dp.tur ? (stepTemplates[dp.tur] || DEFAULT_STEPS) : []);
+  const chip = (label, active, onClick, onDelete) => (
+    <div onClick={onClick} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 20, cursor: "pointer", fontSize: 13, fontWeight: 700, whiteSpace: "nowrap", border: "1.5px solid", borderColor: active ? "#8b5cf6" : "#e2e8f0", background: active ? "#f5f3ff" : "#fff", color: active ? "#6d28d9" : "#64748b" }}>
+      {label}{onDelete && active && <span onClick={e => { e.stopPropagation(); onDelete(); }} style={{ color: "#ef4444", fontSize: 14 }}>×</span>}
+    </div>
+  );
+  return (
+    <div style={{ maxWidth: 1100, margin: "0 auto", padding: 24 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 12 }}>
+        <div><h2 style={{ fontFamily: "'Inter', sans-serif", fontSize: 26, fontWeight: 800, color: "#0f172a", margin: 0 }}>Galeri</h2><div style={{ fontSize: 11, color: "#94a3b8", marginTop: 4 }}>{galeri.length} fotoğraf · {albumler.length} albüm</div></div>
+        <div style={{ display: "flex", gap: 6 }}><button onClick={() => setBuyuk(false)} style={{ padding: "7px 12px", borderRadius: 9, border: "1.5px solid", borderColor: !buyuk ? "#8b5cf6" : "#e2e8f0", background: !buyuk ? "#f5f3ff" : "#fff", color: !buyuk ? "#6d28d9" : "#64748b", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>Küçük</button><button onClick={() => setBuyuk(true)} style={{ padding: "7px 12px", borderRadius: 9, border: "1.5px solid", borderColor: buyuk ? "#8b5cf6" : "#e2e8f0", background: buyuk ? "#f5f3ff" : "#fff", color: buyuk ? "#6d28d9" : "#64748b", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>Büyük</button></div>
+      </div>
+      <div style={{ marginBottom: 12 }}>
+        <div style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", letterSpacing: 1, marginBottom: 6 }}>ALBÜMLER</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          {chip("Tüm Fotoğraflar", filterAlbum === "", () => setFilterAlbum(""))}
+          {albumler.map(a => chip(`📁 ${a.ad}`, filterAlbum === a.id, () => setFilterAlbum(a.id), () => deleteAlbum(a.id)))}
+          {showNewAlbum ? (<div style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><input value={newAlbumAd} autoFocus onChange={e => setNewAlbumAd(e.target.value)} onKeyDown={e => e.key === "Enter" && addAlbum()} placeholder="Albüm adı" style={{ padding: "7px 12px", borderRadius: 20, border: "1.5px solid #8b5cf6", fontSize: 13, outline: "none" }} /><button onClick={addAlbum} style={{ padding: "7px 12px", borderRadius: 20, border: "none", background: "#6d28d9", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>Ekle</button><button onClick={() => { setShowNewAlbum(false); setNewAlbumAd(""); }} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer" }}>✕</button></div>) : (<button onClick={() => setShowNewAlbum(true)} style={{ padding: "7px 14px", borderRadius: 20, border: "1.5px dashed #c4b5fd", background: "#faf5ff", color: "#6d28d9", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>+ Albüm</button>)}
+        </div>
+      </div>
+      <div style={{ display: "flex", gap: 10, marginBottom: 14, flexWrap: "wrap" }}>
+        <select value={filterTur} onChange={e => setFilterTur(e.target.value)} style={{ ...fSelect, maxWidth: 260, color: filterTur ? "#334155" : "#94a3b8" }}><option value="">Tüm analiz türleri</option>{deneyTipleri.map(t => <option key={t} value={t} style={{ color: "#334155" }}>{t}</option>)}</select>
+        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="🔍 Not, aşama, kayıt ile ara..." style={{ ...fInp, maxWidth: 320 }} />
+        <div style={{ display: "flex", gap: 6, alignItems: "center", minWidth: 180 }}><div style={{ flex: 1 }}><DatePicker value={filterTarih} onChange={setFilterTarih} style={fInp} /></div>{filterTarih && <button onClick={() => setFilterTarih("")} title="Tarihi temizle" style={{ width: 32, height: 32, flexShrink: 0, borderRadius: 9, border: "1.5px solid #e2e8f0", background: "#fef2f2", color: "#ef4444", fontSize: 13, cursor: "pointer" }}>✕</button>}</div>
+      </div>
+      {(filterTur || aktifAlbum) && (<div style={{ fontSize: 11, color: "#6d28d9", marginBottom: 12, fontWeight: 600 }}>ℹ️ Eklediğin yeni fotoğraflar otomatik olarak {aktifAlbum ? `"${aktifAlbum.ad}" albümüne` : ""}{aktifAlbum && filterTur ? " ve " : ""}{filterTur ? `"${filterTur}" türüne` : ""} atanır.</div>)}
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(${minW}px, 1fr))`, gap: 12 }}>
+        <label style={{ aspectRatio: "1 / 1", borderRadius: 14, border: "2px dashed #c4b5fd", background: "#faf5ff", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 8, cursor: "pointer", color: "#6d28d9", textAlign: "center", padding: 8 }}><div style={{ fontSize: 34 }}>📷</div><div style={{ fontSize: 12, fontWeight: 700 }}>Fotoğraf Çek / Ekle</div><input type="file" accept="image/*" capture="environment" multiple onChange={onFiles} style={{ display: "none" }} /></label>
+        {filtered.map(p => (
+          <div key={p.id} onClick={() => onThumbClick(p.id)} onContextMenu={e => onCtx(e, p.id)} onTouchStart={e => onTouchStart(e, p.id)} onTouchEnd={e => { cancelPress(); if (longFired.current) e.preventDefault(); }} onTouchMove={cancelPress} onTouchCancel={cancelPress}
+            style={{ position: "relative", aspectRatio: "1 / 1", borderRadius: 14, overflow: "hidden", cursor: "pointer", border: "1px solid #e2e8f0", background: "#f1f5f9", WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none" }}>
+            <img src={imgSrc(p)} alt={p.ad} draggable={false} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", pointerEvents: "none" }} />
+            {p.favori && <span style={{ position: "absolute", top: 6, right: 8, fontSize: 15 }}>❤️</span>}
+            {(p.tur || p.asama || p.not) && (<div style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: "18px 8px 6px", background: "linear-gradient(transparent, rgba(0,0,0,0.65))", display: "flex", flexDirection: "column", gap: 2 }}>{p.tur && <span style={{ fontSize: 10, fontWeight: 800, color: "#fff" }}>{p.tur}{p.asama ? ` · ${p.asama}` : ""}</span>}{p.not && <span style={{ fontSize: 9, color: "#e9d5ff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>📝 {p.not}</span>}</div>)}
+          </div>
+        ))}
+      </div>
+      {filtered.length === 0 && (<div style={{ textAlign: "center", color: "#94a3b8", fontSize: 13, padding: "32px 0" }}>Bu görünümde fotoğraf yok. Yukarıdaki kutudan ekleyebilirsin.</div>)}
+
+      {menu && (() => {
+        const mp = galeri.find(x => x.id === menu.id);
+        if (!mp) return null;
+        const item = (icon, label, onClick, danger) => (<button onClick={() => { setMenu(null); onClick(); }} style={{ display: "flex", alignItems: "center", gap: 14, width: "100%", padding: "12px 16px", background: "none", border: "none", cursor: "pointer", fontSize: 15, fontWeight: 500, color: danger ? "#ff453a" : "#fff", textAlign: "left", fontFamily: "'Inter', sans-serif" }}><span style={{ fontSize: 17, width: 22, textAlign: "center", display: "flex", alignItems: "center", justifyContent: "center" }}>{icon}</span>{label}</button>);
+        return (
+          <div style={{ position: "fixed", inset: 0, zIndex: 1200 }} onClick={() => { if (Date.now() - menu.t < 450) return; setMenu(null); }} onContextMenu={e => e.preventDefault()}>
+            <div onClick={e => e.stopPropagation()} style={{ position: "fixed", left: menu.x, top: menu.y, width: 230, background: "rgba(40,40,43,0.93)", backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)", borderRadius: 14, overflow: "hidden", boxShadow: "0 20px 50px rgba(0,0,0,0.45)", padding: "4px 0" }}>
+              {item("🔬", "Go To Analysis", () => onGoToAnalysis(mp))}
+              {item("📋", "Copy", () => copyPhoto(mp))}
+              {item("⤴️", "Share", () => sharePhoto(mp))}
+              {item(mp.favori ? "💔" : "🤍", mp.favori ? "Unfavorite" : "Favorite", () => updatePhoto(mp.id, { favori: !mp.favori }))}
+              {item(<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="8" y="3" width="13" height="13" rx="3" /><rect x="3" y="8" width="13" height="13" rx="3" fill="#2a2a2d" /><line x1="6.5" y1="14.5" x2="12.5" y2="14.5" /><line x1="9.5" y1="11.5" x2="9.5" y2="17.5" /></svg>, "Duplicate", () => dup(mp))}
+              {item("🗂️", "Add to Album", () => setAlbumPick(mp.id))}
+              <div style={{ height: 1, background: "rgba(255,255,255,0.12)", margin: "4px 0" }} />
+              {item("🗑️", "Delete", () => { if (window.confirm("Fotoğraf silinsin mi?")) deletePhoto(mp.id); }, true)}
+            </div>
+          </div>
+        );
+      })()}
+
+      {albumPick && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.75)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1300, padding: 16 }} onClick={() => setAlbumPick(null)}>
+          <div onClick={e => e.stopPropagation()} style={{ background: "#fff", borderRadius: 18, padding: 22, maxWidth: 360, width: "100%", boxShadow: "0 30px 80px rgba(0,0,0,0.3)" }}>
+            <h3 style={{ margin: "0 0 14px", fontSize: 17, fontWeight: 800, color: "#0f172a" }}>Albüme Ekle</h3>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 300, overflowY: "auto" }}>
+              <button onClick={() => { updatePhoto(albumPick, { albumId: "" }); setAlbumPick(null); }} style={{ textAlign: "left", padding: "11px 14px", borderRadius: 10, border: "1.5px solid #e2e8f0", background: "#f8fafc", fontSize: 13, fontWeight: 600, color: "#64748b", cursor: "pointer" }}>Albümsüz</button>
+              {albumler.length === 0 && <div style={{ fontSize: 12, color: "#94a3b8", padding: "4px 2px" }}>Henüz albüm yok. Üstteki "+ Albüm" ile oluştur.</div>}
+              {albumler.map(a => (<button key={a.id} onClick={() => { updatePhoto(albumPick, { albumId: a.id }); setAlbumPick(null); }} style={{ textAlign: "left", padding: "11px 14px", borderRadius: 10, border: "1.5px solid #e2e8f0", background: "#fff", fontSize: 13, fontWeight: 700, color: "#0f172a", cursor: "pointer" }}>📁 {a.ad}</button>))}
+            </div>
+            <button onClick={() => setAlbumPick(null)} style={{ width: "100%", marginTop: 14, padding: "11px", borderRadius: 10, border: "none", background: "#f1f5f9", color: "#475569", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>Kapat</button>
+          </div>
+        </div>
+      )}
+
+      {dp && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.8)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: 16 }} onClick={() => setDetail(null)}>
+          <div onClick={e => e.stopPropagation()} style={{ background: "#fff", borderRadius: 20, maxWidth: 820, width: "100%", maxHeight: "92vh", overflowY: "auto", boxShadow: "0 30px 80px rgba(0,0,0,0.4)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 20px", borderBottom: "1px solid #f1f5f9" }}><h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: "#0f172a" }}>Fotoğraf</h3><button onClick={() => setDetail(null)} style={{ background: "none", border: "none", fontSize: 22, cursor: "pointer", color: "#94a3b8" }}>✕</button></div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 20, padding: 20 }}>
+              <div style={{ flex: "1 1 280px" }}><img src={imgSrc(dp)} alt={dp.ad} style={{ width: "100%", borderRadius: 12, border: "1px solid #e2e8f0" }} /><div style={{ fontSize: 11, color: "#94a3b8", marginTop: 8 }}>{dp.ad} · {new Date(dp.tarih).toLocaleDateString("tr-TR")}</div></div>
+              <div style={{ flex: "1 1 280px", display: "flex", flexDirection: "column", gap: 14 }}>
+                {gLabelSelect("İLGİLİ KAYIT (ops.)", dp.recordId, v => updatePhoto(dp.id, { recordId: v, tur: "", asama: "" }), [["", "— Kayıt seç —"], ...records.map(r => [r.id, `${r.kayitAdi} · ${r.numuneAdi || ""}`])])}
+                {gLabelSelect("ANALİZ TÜRÜ", dp.tur, v => updatePhoto(dp.id, { tur: v, asama: "" }), [["", "— Tür seç —"], ...turOptions.map(t => [t, t])])}
+                {gLabelSelect("AŞAMA", dp.asama, v => updatePhoto(dp.id, { asama: v }), [["", "— Aşama seç —"], ...asamaOptions.map(a => [a, a])])}
+                {gLabelSelect("ALBÜM", dp.albumId, v => updatePhoto(dp.id, { albumId: v }), [["", "— Albümsüz —"], ...albumler.map(a => [a.id, a.ad])])}
+                <div><label style={{ fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: 1, display: "block", marginBottom: 6 }}>NOT</label><textarea value={dp.not} onChange={e => updatePhoto(dp.id, { not: e.target.value })} placeholder="Bu fotoğrafla ilgili not..." style={{ width: "100%", boxSizing: "border-box", height: 80, resize: "none", padding: "10px 12px", borderRadius: 10, border: "1.5px solid #e2e8f0", fontSize: 13, outline: "none", fontFamily: "'Inter', sans-serif" }} /></div>
+                <div style={{ display: "flex", gap: 10, marginTop: 4 }}><a href={imgSrc(dp)} download={dp.ad} style={{ flex: 1, textAlign: "center", padding: "11px 0", borderRadius: 10, border: "1.5px solid #e2e8f0", background: "#f8fafc", color: "#475569", fontSize: 13, fontWeight: 700, textDecoration: "none" }}>⬇️ İndir</a><button onClick={() => deletePhoto(dp.id)} style={{ flex: 1, padding: "11px 0", borderRadius: 10, border: "1.5px solid #fecaca", background: "#fef2f2", color: "#b91c1c", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>🗑️ Sil</button></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── MAIN APP ─────────────────────────────────────────────────────────────────
+function App() {
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
+  useEffect(() => { const handler = () => setIsMobile(window.innerWidth < 768); window.addEventListener("resize", handler); return () => window.removeEventListener("resize", handler); }, []);
+
+  const [users, setUsers] = useState(() => loadState("anne_users_v2", INITIAL_USERS));
+  const [records, setRecords] = useFireDoc("state/records", []);
+  const [deneyTipleri, setDeneyTipleri] = useFireDoc("state/types", INITIAL_TYPES);
+  const [stepTemplates, setStepTemplates] = useFireDoc("state/steps", INITIAL_STEP_TEMPLATES);
+  const [kisiler, setKisiler] = useFireDoc("state/kisiler", INITIAL_KISILER);
+  const [galeri, setGaleri] = useFireDoc("state/galeri", []);
+  const [albumler, setAlbumler] = useFireDoc("state/albumler", []);
+  const [imgTick, setImgTick] = useState(0);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [page, setPage] = useState("home");
+
+  const [printRecord, setPrintRecord] = useState(null);
+  const [detailRecord, setDetailRecord] = useState(null);
+  const [deleteRecord, setDeleteRecord] = useState(null);
+  const [showNewRecord, setShowNewRecord] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileClosing, setProfileClosing] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const closeProfile = () => { setProfileClosing(true); setTimeout(() => { setProfileOpen(false); setProfileClosing(false); }, 220); };
+
+  const [search, setSearch] = useState("");
+  const [filterTip, setFilterTip] = useState([]);
+  const [filterKisi, setFilterKisi] = useState([]);
+  const [filterKaynak, setFilterKaynak] = useState([]);
+  const [filterDurum, setFilterDurum] = useState("");
+  const [filterTarihBas, setFilterTarihBas] = useState("");
+  const [filterTarihBit, setFilterTarihBit] = useState("");
+  const [sortKey, setSortKey] = useState("olusturmaTarihi");
+  const [sortDir, setSortDir] = useState("desc");
+  const [showPrintModal, setShowPrintModal] = useState(false);
+
+  const [loginUser, setLoginUser] = useState("");
+  const [loginPass, setLoginPass] = useState("");
+  const [loginErr, setLoginErr] = useState("");
+
+  useEffect(() => { saveState("anne_users_v2", users); }, [users]);
+  useEffect(() => {
+    const db = getDb(); if (!db) return;
+    let unsub = null;
+    try { unsub = db.collection("images").onSnapshot(snap => { snap.docChanges().forEach(ch => { if (ch.type === "removed") { delete IMAGES_CACHE[ch.doc.id]; } else { const d = ch.doc.data(); if (d && d.veri) IMAGES_CACHE[ch.doc.id] = d.veri; } }); setImgTick(t => t + 1); }, () => {}); } catch (e) {}
+    return () => { if (unsub) try { unsub(); } catch (e) {} };
+  }, []);
+
+  const handleLogin = () => { const u = users.find(x => x.username === loginUser && x.password === loginPass); if (!u) { setLoginErr("Kullanıcı adı veya şifre hatalı."); return; } setCurrentUser(u); setLoginErr(""); };
+  // Kayda eklenen resimleri otomatik olarak Galeri'ye de kopyalar (o numuneye bağlı).
+  const mirrorImagesToGaleri = (record, dosyalar) => {
+    const imgs = (dosyalar || []).filter(isImage);
+    if (imgs.length === 0) return;
+    const defTur = (record.analizler || []).length === 1 ? record.analizler[0].tur : "";
+    const now = new Date().toISOString();
+    const yeni = imgs.map((d, k) => ({ id: "PH-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5) + k, veri: d.veri, imgId: d.imgId, ad: d.ad, not: "", tur: defTur, asama: "", recordId: record.id, albumId: "", tarih: now, favori: false }));
+    setGaleri(g => [...yeni, ...g]);
+  };
+  const handleNewRecord = (rec) => { const withKaynak = { ...rec, kaynak: userKaynagi(currentUser), girenKisi: currentUser.name }; setRecords(r => [withKaynak, ...r]); mirrorImagesToGaleri(withKaynak, withKaynak.dosyalar); setShowNewRecord(false); };
+  const updateRecord = (newRec) => { setRecords(rs => rs.map(r => r.id === newRec.id ? newRec : r)); setDetailRecord(prev => prev && prev.id === newRec.id ? newRec : prev); };
+  const addFilesToRecord = (recordId, arr) => { setRecords(rs => rs.map(r => r.id === recordId ? { ...r, dosyalar: [...(r.dosyalar || []), ...arr] } : r)); setDetailRecord(prev => prev && prev.id === recordId ? { ...prev, dosyalar: [...(prev.dosyalar || []), ...arr] } : prev); const rec = records.find(r => r.id === recordId); if (rec) mirrorImagesToGaleri(rec, arr); };
+  const exportData = async () => {
+    const db = getDb(); if (!db) { alert("Veritabanı bağlı değil."); return; }
+    const out = { _v: 1, _ts: new Date().toISOString() };
+    for (const id of ["records", "types", "steps", "kisiler", "galeri", "albumler"]) { try { const s = await db.collection("state").doc(id).get(); out[id] = s.exists ? s.data().v : null; } catch (e) { out[id] = null; } }
+    const imgs = {}; try { const q = await db.collection("images").get(); q.forEach(doc => { imgs[doc.id] = doc.data(); }); } catch (e) {}
+    out.images = imgs;
+    const blob = new Blob([JSON.stringify(out)], { type: "application/json" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "labtrack-yedek-" + out._ts.slice(0, 10) + ".json"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  };
+  const importData = async (file) => {
+    const db = getDb(); if (!db) { alert("Veritabanı bağlı değil."); return; }
+    let data; try { data = JSON.parse(await file.text()); } catch (e) { alert("Geçersiz yedek dosyası."); return; }
+    if (!window.confirm("Yedekten geri yüklenecek. Mevcut veriler bu yedekle değiştirilecek. Devam?")) return;
+    if (data.images) { for (const id in data.images) { try { await db.collection("images").doc(id).set(data.images[id]); IMAGES_CACHE[id] = data.images[id].veri; } catch (e) {} } }
+    for (const id of ["records", "types", "steps", "kisiler", "galeri", "albumler"]) { if (data[id] != null) { try { await db.collection("state").doc(id).set({ v: data[id] }); } catch (e) {} } }
+    alert("Geri yükleme tamamlandı.");
+  };
+
+  const allKisiAdlari = [...new Set([...kisiler.map(k => k.ad), ...records.map(r => r.kimden).filter(Boolean)])].sort();
+
+  const visibleRecords = records.filter(r => {
+    if (search) {
+      const q = search.toLowerCase();
+      const turler = (r.analizler || []).map(a => a.tur).join(" ");
+      const altStr = (r.altNumuneler || []).map((a, i) => altKod(r, i) + " " + (a.islem || "")).join(" ");
+      const hay = [r.kayitAdi, r.kimden, r.numuneAdi, r.ornekKodu, r.urunKodu, turler, altStr, kayitDurumu(r)].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    if (filterKaynak.length > 0 && !filterKaynak.includes(kayitKaynagi(r))) return false;
+    if (filterTip.length > 0 && !(r.analizler || []).some(a => filterTip.includes(a.tur))) return false;
+    if (filterKisi.length > 0 && !filterKisi.includes(r.kimden)) return false;
+    if (filterDurum && kayitDurumu(r) !== filterDurum) return false;
+    if (filterTarihBas && r.tarih < filterTarihBas) return false;
+    if (filterTarihBit && r.tarih > filterTarihBit) return false;
+    return true;
+  }).sort((a, b) => {
+    let va, vb;
+    if (sortKey === "durum") { va = kayitDurumu(a); vb = kayitDurumu(b); } else { va = a[sortKey] || ""; vb = b[sortKey] || ""; }
+    if (sortDir === "asc") return va > vb ? 1 : -1;
+    return va < vb ? 1 : -1;
+  });
+
+  const bekleyenSayisi = records.filter(r => analizDurumOzeti(r).hasBekleyen).length;
+  const gecisSayisi = records.filter(r => analizDurumOzeti(r).gecis).length;
+
+  const SortBtn = ({ k, label }) => (
+    <button onClick={() => { if (sortKey === k) setSortDir(d => d === "asc" ? "desc" : "asc"); else { setSortKey(k); setSortDir("asc"); } }} style={{ background: sortKey === k ? "#f5f3ff" : "transparent", border: "none", cursor: "pointer", fontFamily: "'Inter', sans-serif", fontSize: 14, fontWeight: 700, color: sortKey === k ? "#6d28d9" : "#94a3b8", padding: "4px 6px", borderRadius: 5, letterSpacing: 0.5, display: "flex", alignItems: "center", gap: 4 }}>
+      <span>{label}</span><span style={{ fontSize: 12, lineHeight: 1, display: "flex", alignItems: "center", marginBottom: 2 }}>{sortKey === k ? (sortDir === "asc" ? "↑" : "↓") : "↕"}</span>
+    </button>
+  );
+  const altChips = (r) => ((r.altNumuneler || []).length === 0 ? null : (
+    <div style={{ display: "flex", gap: 3, flexWrap: "wrap", marginTop: 3 }}>
+      {(r.altNumuneler || []).map((a, i) => (<span key={i} title={a.islem || ""} style={{ fontSize: 9, fontWeight: 800, color: "#6d28d9", background: "#f5f3ff", borderRadius: 4, padding: "1px 5px" }}>{altHarf(i)}{a.islem ? `·${a.islem}` : ""}</span>))}
+    </div>
+  ));
+
+  const navItems = [["home", "Ana Sayfa"], ["bekleyen", "Bekleyen İşler"], ["rapor", "Rapor"], ["galeri", "Galeri"], ["kisiler", "Kişiler"], ["admin", "Yönetim"]];
+
+  if (!currentUser) return (
+    <div style={{ minHeight: "100vh", background: "linear-gradient(135deg,#1e1b4b 0%,#4c1d95 50%,#1e1b4b 100%)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <style>{`@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');`}</style>
+      <div style={{ width: "100%", maxWidth: 400 }}>
+        <div style={{ textAlign: "center", marginBottom: 40 }}><div style={{ fontSize: 48, marginBottom: 8 }}>🧬</div><h1 style={{ fontFamily: "'Inter', sans-serif", fontSize: 32, color: "#fff", margin: 0, letterSpacing: -1 }}>LabTrack GS</h1><p style={{ fontFamily: "'Inter', sans-serif", fontSize: 12, color: "#c4b5fd", margin: "8px 0 0", letterSpacing: 2 }}>NUMUNE ANALİZ KAYIT PROGRAMI</p></div>
+        <div style={{ background: "rgba(255,255,255,0.07)", backdropFilter: "blur(20px)", borderRadius: 20, padding: 36, border: "1px solid rgba(255,255,255,0.12)" }}>
+          <div style={{ marginBottom: 16 }}><label style={{ fontSize: 11, fontWeight: 700, color: "#c4b5fd", letterSpacing: 2, textTransform: "uppercase", display: "block", marginBottom: 8 }}>Kullanıcı Adı</label><input value={loginUser} onChange={e => setLoginUser(e.target.value)} onKeyDown={e => e.key === "Enter" && handleLogin()} style={{ width: "100%", padding: "12px 16px", borderRadius: 12, border: "1.5px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.08)", color: "#fff", fontFamily: "'Inter', sans-serif", fontSize: 14, outline: "none", boxSizing: "border-box" }} /></div>
+          <div style={{ marginBottom: 24 }}><label style={{ fontSize: 11, fontWeight: 700, color: "#c4b5fd", letterSpacing: 2, textTransform: "uppercase", display: "block", marginBottom: 8 }}>Şifre</label><EyeInput value={loginPass} onChange={e => setLoginPass(e.target.value)} onKeyDown={e => e.key === "Enter" && handleLogin()} style={{ width: "100%", padding: "12px 16px", borderRadius: 12, border: "1.5px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.08)", color: "#fff", fontFamily: "'Inter', sans-serif", fontSize: 14, outline: "none", boxSizing: "border-box" }} /></div>
+          {loginErr && <div style={{ color: "#fca5a5", fontSize: 12, marginBottom: 16, textAlign: "center" }}>{loginErr}</div>}
+          <button onClick={handleLogin} style={{ width: "100%", padding: "14px", borderRadius: 12, border: "none", background: "linear-gradient(135deg,#8b5cf6,#6d28d9)", color: "#fff", fontFamily: "'Inter', sans-serif", fontSize: 15, fontWeight: 700, cursor: "pointer", letterSpacing: 1 }}>GİRİŞ YAP</button>
+          <div style={{ marginTop: 24, padding: "14px 16px", background: "rgba(0,0,0,0.2)", borderRadius: 10, fontSize: 11, color: "#a78bfa", lineHeight: 1.7, textAlign: "center" }}>Kullanıcı adı: <span style={{ color: "#ddd6fe", fontWeight: 700 }}>Gulmira</span> veya <span style={{ color: "#ddd6fe", fontWeight: 700 }}>Temel</span></div>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#f4f2fb", fontFamily: "'Inter', sans-serif" }}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+        * { box-sizing: border-box; }
+        ::-webkit-scrollbar{width:6px;height:6px}
+        ::-webkit-scrollbar-track{background:#f1f5f9}
+        ::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:3px}
+        input[type="date"]::-webkit-calendar-picker-indicator { opacity: 0.4; filter: invert(0.5); cursor: pointer; }
+        @media (max-width: 767px) { .mobile-grid-1 { grid-template-columns: 1fr !important; } .mobile-grid-2 { grid-template-columns: 1fr 1fr !important; } }
+      `}</style>
+
+      <nav style={{ background: "#1e1b4b", padding: isMobile ? "0 16px" : "0 24px", display: "flex", alignItems: "center", justifyContent: "space-between", height: 60, position: "sticky", top: 0, zIndex: 100, boxShadow: "0 2px 20px rgba(0,0,0,0.3)" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: isMobile ? 8 : 20 }}>
+          <span style={{ fontFamily: "'Inter', sans-serif", fontSize: isMobile ? 15 : 20, color: "#fff", letterSpacing: -0.5 }}>🧬 {isMobile ? "GS" : "LabTrack GS"}</span>
+          {!isMobile && <div style={{ display: "flex", gap: 4 }}>{navItems.map(([p, l]) => (<button key={p} onClick={() => setPage(p)} style={{ position: "relative", padding: "6px 14px", borderRadius: 8, border: "none", cursor: "pointer", background: page === p ? "rgba(139,92,246,0.25)" : "transparent", color: page === p ? "#c4b5fd" : "#a5b4cb", fontFamily: "'Inter', sans-serif", fontSize: 14, fontWeight: 700, letterSpacing: 0.5 }}>{l}{p === "bekleyen" && bekleyenSayisi > 0 && <span style={{ marginLeft: 6, background: gecisSayisi > 0 ? "#f59e0b" : "#8b5cf6", color: "#fff", borderRadius: 20, padding: "1px 7px", fontSize: 11, fontWeight: 800 }}>{bekleyenSayisi}</span>}</button>))}</div>}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {isMobile && (<button onClick={() => setMobileMenuOpen(o => !o)} style={{ position: "relative", background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 8, padding: "8px", cursor: "pointer", color: "#fff", display: "flex", alignItems: "center" }}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="3" y1="7" x2="21" y2="7" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="17" x2="21" y2="17" /></svg>{bekleyenSayisi > 0 && <span style={{ position: "absolute", top: -4, right: -4, background: gecisSayisi > 0 ? "#f59e0b" : "#8b5cf6", color: "#fff", borderRadius: "50%", minWidth: 16, height: 16, fontSize: 10, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 3px" }}>{bekleyenSayisi}</span>}</button>)}
+          <button onClick={() => setProfileOpen(o => !o)} style={{ display: "flex", alignItems: "center", gap: isMobile ? 6 : 10, padding: isMobile ? "6px 10px 6px 6px" : "6px 14px 6px 8px", borderRadius: 12, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.07)", cursor: "pointer" }}>
+            <div style={{ width: 32, height: 32, borderRadius: "50%", background: "linear-gradient(135deg,#8b5cf6,#6d28d9)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 800, color: "#fff", flexShrink: 0 }}>{currentUser.name.charAt(0).toUpperCase()}</div>
+            {!isMobile && <div style={{ textAlign: "left" }}><div style={{ fontSize: 12, fontWeight: 700, color: "#fff", lineHeight: 1.3 }}>{currentUser.name}</div><div style={{ fontSize: 10, color: "#a5b4cb", letterSpacing: 1 }}>{currentUser.role === "admin" ? "ADMIN" : "KULLANICI"}</div></div>}
+            <span style={{ color: "#a5b4cb", marginLeft: 2 }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="3" y1="7" x2="21" y2="7" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="17" x2="21" y2="17" /></svg></span>
+          </button>
+        </div>
+      </nav>
+
+      {profileOpen && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 200 }} onClick={closeProfile}>
+          <div onClick={e => e.stopPropagation()} style={{ position: "fixed", top: 0, right: 0, height: "100vh", width: 320, background: "#fff", boxShadow: "-8px 0 40px rgba(0,0,0,0.18)", display: "flex", flexDirection: "column", zIndex: 201, animation: profileClosing ? "slideOut 0.22s ease forwards" : "slideIn 0.22s ease" }}>
+            <style>{`@keyframes slideIn { from { transform: translateX(100%) } to { transform: translateX(0) } } @keyframes slideOut { from { transform: translateX(0) } to { transform: translateX(100%) } }`}</style>
+            <div style={{ background: "linear-gradient(135deg,#1e1b4b,#4c1d95)", padding: "32px 24px 24px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}><div style={{ fontSize: 11, fontWeight: 700, color: "#c4b5fd", letterSpacing: 2, textTransform: "uppercase" }}>Profil</div><button onClick={closeProfile} style={{ background: "none", border: "none", color: "#a5b4cb", fontSize: 20, cursor: "pointer", lineHeight: 1 }}>✕</button></div>
+              <div style={{ display: "flex", alignItems: "center", gap: 14 }}><div style={{ width: 56, height: 56, borderRadius: "50%", background: "linear-gradient(135deg,#8b5cf6,#6d28d9)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 22, fontWeight: 800, color: "#fff", flexShrink: 0, border: "3px solid rgba(255,255,255,0.15)" }}>{currentUser.name.charAt(0).toUpperCase()}</div><div><div style={{ fontSize: 18, fontWeight: 800, color: "#fff", marginBottom: 4 }}>{currentUser.name}</div><div style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 10px", borderRadius: 20, fontSize: 11, fontWeight: 700, background: "rgba(139,92,246,0.25)", color: "#c4b5fd" }}><span style={{ width: 5, height: 5, borderRadius: "50%", background: "#c4b5fd" }} /> {currentUser.role === "admin" ? "Admin" : "Kullanıcı"}</div></div></div>
+            </div>
+            <div style={{ flex: 1, overflowY: "auto", padding: 24 }}>
+              <div style={{ marginBottom: 24 }}><div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", letterSpacing: 1.5, textTransform: "uppercase", marginBottom: 12 }}>Hesap Bilgileri</div>{[["Kullanıcı Adı", currentUser.username], ["Toplam Numune", records.length], ["Bekleyen İş", bekleyenSayisi]].map(([k, v]) => (<div key={k} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "11px 0", borderBottom: "1px solid #f1f5f9" }}><span style={{ fontSize: 12, color: "#94a3b8", fontWeight: 600 }}>{k}</span><span style={{ fontSize: 13, color: "#0f172a", fontWeight: 700 }}>{v}</span></div>))}</div>
+              <button onClick={() => { setPage("sifreDegistir"); closeProfile(); }} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "13px 16px", borderRadius: 12, border: "1.5px solid #e2e8f0", background: "#f8fafc", cursor: "pointer", width: "100%" }}><div style={{ display: "flex", alignItems: "center", gap: 10 }}><span style={{ fontSize: 16 }}>🔑</span><span style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>Şifre Değiştir</span></div><span style={{ color: "#94a3b8", fontSize: 14 }}>›</span></button>
+            </div>
+            <div style={{ padding: 20, borderTop: "1px solid #f1f5f9" }}><button onClick={() => { setCurrentUser(null); closeProfile(); }} style={{ width: "100%", padding: "13px", borderRadius: 12, border: "none", background: "#dc2626", color: "#fff", fontFamily: "'Inter', sans-serif", fontSize: 14, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" y1="12" x2="9" y2="12" /></svg>Çıkış Yap</button></div>
+          </div>
+        </div>
+      )}
+
+      {isMobile && mobileMenuOpen && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 150 }} onClick={() => setMobileMenuOpen(false)}>
+          <div onClick={e => e.stopPropagation()} style={{ position: "fixed", top: 60, left: 0, right: 0, background: "#1e1b4b", borderBottom: "1px solid rgba(255,255,255,0.1)", padding: 16, display: "flex", flexDirection: "column", gap: 4, zIndex: 151 }}>
+            {navItems.map(([p, l]) => (<button key={p} onClick={() => { setPage(p); setMobileMenuOpen(false); }} style={{ padding: "12px 16px", borderRadius: 10, border: "none", cursor: "pointer", textAlign: "left", background: page === p ? "rgba(139,92,246,0.25)" : "transparent", color: page === p ? "#c4b5fd" : "#a5b4cb", fontFamily: "'Inter', sans-serif", fontSize: 16, fontWeight: 700, display: "flex", justifyContent: "space-between", alignItems: "center" }}>{l}{p === "bekleyen" && bekleyenSayisi > 0 && <span style={{ background: gecisSayisi > 0 ? "#f59e0b" : "#8b5cf6", color: "#fff", borderRadius: 20, padding: "1px 8px", fontSize: 12, fontWeight: 800 }}>{bekleyenSayisi}</span>}</button>))}
+          </div>
+        </div>
+      )}
+
+      {page === "admin" ? (
+        <AdminPanel deneyTipleri={deneyTipleri} setDeneyTipleri={setDeneyTipleri} stepTemplates={stepTemplates} setStepTemplates={setStepTemplates} adminPassword={(users.find(u => u.role === "admin") || {}).password} onBackup={exportData} onRestore={importData} />
+      ) : page === "rapor" ? (
+        <GuncelRapor records={records} />
+      ) : page === "galeri" ? (
+        <GaleriSayfasi galeri={galeri} setGaleri={setGaleri} albumler={albumler} setAlbumler={setAlbumler} deneyTipleri={deneyTipleri} stepTemplates={stepTemplates} records={records} onGoToAnalysis={(p) => { const rec = p.recordId ? records.find(r => r.id === p.recordId) : null; setPage("home"); if (rec) setDetailRecord(rec); else if (p.tur) setFilterTip([p.tur]); }} />
+      ) : page === "kisiler" ? (
+        <KisilerSayfasi kisiler={kisiler} setKisiler={setKisiler} />
+      ) : page === "bekleyen" ? (
+        <BekleyenIslerSayfasi records={records} onOpen={(r) => setDetailRecord(r)} />
+      ) : page === "sifreDegistir" ? (
+        <SifreDegistirSayfasi currentUser={currentUser} setUsers={setUsers} onBack={() => setPage("home")} />
+      ) : (
+        <div style={{ maxWidth: 1200, margin: "0 auto", padding: isMobile ? 12 : 24 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: isMobile ? "flex-start" : "center", marginBottom: 16, flexWrap: "wrap", gap: 10 }}>
+            <div><h2 style={{ fontFamily: "'Inter', sans-serif", fontSize: isMobile ? 20 : 26, fontWeight: 800, color: "#0f172a", margin: 0 }}>Numune Kayıtları</h2><div style={{ fontSize: 11, color: "#94a3b8", marginTop: 4 }}>{visibleRecords.length} kayıt gösteriliyor</div></div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button onClick={() => setShowNewRecord(true)} style={{ padding: isMobile ? "10px 14px" : "11px 22px", borderRadius: 12, border: "none", background: "linear-gradient(135deg,#5b21b6,#8b5cf6)", color: "#fff", fontFamily: "'Inter', sans-serif", fontSize: isMobile ? 12 : 13, fontWeight: 700, cursor: "pointer", boxShadow: "0 4px 14px rgba(139,92,246,0.4)" }}>{isMobile ? "+ Yeni Kayıt" : "+ YENİ NUMUNE KAYDI"}</button>
+              {!isMobile && <button onClick={() => setShowPrintModal(true)} style={{ padding: "11px 18px", borderRadius: 12, border: "1.5px solid #e2e8f0", background: "#fff", color: "#475569", fontFamily: "'Inter', sans-serif", fontSize: 13, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 7 }}>🖨️ LİSTEYİ YAZDIR<span style={{ background: "#f1f5f9", color: "#64748b", borderRadius: 6, padding: "1px 7px", fontSize: 11 }}>{visibleRecords.length}</span></button>}
+            </div>
+          </div>
+
+          <div style={{ background: "#fff", borderRadius: 16, padding: isMobile ? 12 : 20, marginBottom: 16, boxShadow: "0 2px 12px rgba(0,0,0,0.05)" }}>
+            <div style={{ display: "flex", gap: 10, marginBottom: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
+              <div style={{ flex: "1 1 240px", minWidth: isMobile ? "100%" : 240 }}><input value={search} onChange={e => setSearch(e.target.value)} placeholder="🔍 Numune ismi, kodu ile ara..." style={fInp} /></div>
+              <div style={{ flex: isMobile ? "1 1 100%" : "0 0 auto", minWidth: isMobile ? "100%" : 220 }}><KaynakFilter selected={filterKaynak} onChange={setFilterKaynak} /></div>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr 1fr", gap: 10, marginBottom: 10 }}>
+              <KisiFilterDropdown allKisiler={allKisiAdlari} selected={filterKisi} onChange={setFilterKisi} />
+              <AnalizTuruFilter allTypes={deneyTipleri} selected={filterTip} onChange={setFilterTip} />
+              <select value={filterDurum} onChange={e => setFilterDurum(e.target.value)} style={{ ...fSelect, color: filterDurum ? "#334155" : "#94a3b8" }}><option value="">Tüm Durumlar</option>{STATUSES.map(s => <option key={s} style={{ color: "#334155" }}>{s}</option>)}</select>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 10 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}><label style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", letterSpacing: 1 }}>Başlangıç Tarihi</label><div style={{ display: "flex", gap: 6, alignItems: "center" }}><div style={{ flex: 1 }}><DatePicker value={filterTarihBas} onChange={setFilterTarihBas} style={fInp} /></div>{filterTarihBas && <button onClick={() => setFilterTarihBas("")} title="Temizle" style={{ width: 32, height: 32, flexShrink: 0, borderRadius: 9, border: "1.5px solid #e2e8f0", background: "#fef2f2", color: "#ef4444", fontSize: 13, cursor: "pointer" }}>✕</button>}</div></div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}><label style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", letterSpacing: 1 }}>Bitiş Tarihi</label><div style={{ display: "flex", gap: 6, alignItems: "center" }}><div style={{ flex: 1 }}><DatePicker value={filterTarihBit} onChange={setFilterTarihBit} style={fInp} /></div>{filterTarihBit && <button onClick={() => setFilterTarihBit("")} title="Temizle" style={{ width: 32, height: 32, flexShrink: 0, borderRadius: 9, border: "1.5px solid #e2e8f0", background: "#fef2f2", color: "#ef4444", fontSize: 13, cursor: "pointer" }}>✕</button>}</div></div>
+            </div>
+          </div>
+
+          <div style={{ background: "#fff", borderRadius: 16, boxShadow: "0 2px 12px rgba(0,0,0,0.05)", overflow: "hidden" }}>
+            {isMobile ? (
+              <div style={{ display: "flex", flexDirection: "column" }}>
+                {visibleRecords.length === 0 ? (<div style={{ textAlign: "center", padding: 48, color: "#94a3b8", fontSize: 14 }}>Henüz kayıt yok</div>) : visibleRecords.map((r, i) => (
+                  <div key={r.id} style={{ padding: "14px 16px", borderBottom: "1px solid #f1f5f9", background: i % 2 === 0 ? "#fff" : "#fafbfc" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 8 }}>
+                      <div><div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2 }}><KaynakBadge kaynak={kayitKaynagi(r)} /><span style={{ fontSize: 11, color: "#6d28d9", fontWeight: 700 }}>{r.kayitAdi}</span></div><div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>{r.numuneAdi || "—"}</div>{altChips(r)}</div>
+                      <div style={{ display: "flex", gap: 6 }}><button onClick={() => setDetailRecord(r)} style={actBtn("#f5f3ff", "#6d28d9")} title="Detay">👁</button><button onClick={() => setPrintRecord(r)} style={actBtn("#eef2ff", "#4338ca")} title="Etiket">🖨️</button><button onClick={() => setDeleteRecord(r)} style={actBtn("#fee2e2", "#b91c1c")} title="Sil">🗑️</button></div>
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}><StatusBadge status={kayitDurumu(r)} />{r.oncelik && <PriorityBadge priority={r.oncelik} />}</div>
+                    <div style={{ marginBottom: 8 }}><AnalizStepper record={r} /></div>
+                    <div style={{ display: "flex", gap: 12, fontSize: 12, color: "#64748b", flexWrap: "wrap" }}><span>👤 {r.kimden}</span>{r.tarih && <span>📅 {r.tarih}</span>}{(r.dosyalar || []).length > 0 && <span>📎 {r.dosyalar.length}</span>}</div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead><tr style={{ background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>{[["kayitAdi", "Kayıt Adı"], ["kimden", "Kimden"], ["numuneAdi", "Numune"], ["analizler", "Analizler"], ["tarih", "Tarih"], ["durum", "Durum"]].map(([k, l]) => (<th key={k} style={{ padding: "12px 14px", textAlign: "left", fontSize: 14, color: "#94a3b8", letterSpacing: 0.5, fontWeight: 700, whiteSpace: "nowrap" }}>{k === "analizler" ? <span style={{ color: "#94a3b8", fontSize: 14, fontWeight: 700, padding: "4px 6px" }}>{l}</span> : <SortBtn k={k} label={l} />}</th>))}<th style={{ padding: "12px 14px", fontSize: 14, color: "#94a3b8", letterSpacing: 0.5, fontWeight: 700 }}>İşlem</th></tr></thead>
+                  <tbody>
+                    {visibleRecords.length === 0 ? (<tr><td colSpan={7} style={{ textAlign: "center", padding: 48, color: "#94a3b8", fontSize: 14 }}>Henüz kayıt yok</td></tr>) : visibleRecords.map((r, i) => (
+                      <tr key={r.id} style={{ borderBottom: "1px solid #f1f5f9", background: i % 2 === 0 ? "#fff" : "#fafbfc" }} onMouseEnter={e => e.currentTarget.style.background = "#faf5ff"} onMouseLeave={e => e.currentTarget.style.background = i % 2 === 0 ? "#fff" : "#fafbfc"}>
+                        <td style={{ padding: "12px 14px", whiteSpace: "nowrap" }}><div style={{ display: "flex", alignItems: "center", gap: 6 }}><KaynakBadge kaynak={kayitKaynagi(r)} /><span style={{ fontSize: 12, color: "#6d28d9", fontWeight: 700 }}>{r.kayitAdi}</span></div>{altChips(r)}</td>
+                        <td style={{ padding: "12px 14px", fontSize: 13, color: "#0f172a", fontWeight: 600 }}>{r.kimden}</td>
+                        <td style={{ padding: "12px 14px", fontSize: 13, color: "#334155" }}>{r.numuneAdi || "—"}</td>
+                        <td style={{ padding: "12px 14px", minWidth: 220 }}><AnalizStepper record={r} /></td>
+                        <td style={{ padding: "12px 14px", fontSize: 12, color: "#64748b", whiteSpace: "nowrap" }}>{r.tarih || "—"}</td>
+                        <td style={{ padding: "12px 14px" }}><StatusBadge status={kayitDurumu(r)} /></td>
+                        <td style={{ padding: "12px 14px" }}><div style={{ display: "flex", gap: 6 }}><button onClick={() => setDetailRecord(r)} style={actBtn("#f5f3ff", "#6d28d9")} title="Detay">👁</button><button onClick={() => setPrintRecord(r)} style={actBtn("#eef2ff", "#4338ca")} title="Etiket">🖨️</button><button onClick={() => setDeleteRecord(r)} style={actBtn("#fee2e2", "#b91c1c")} title="Sil">🗑️</button></div></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {showPrintModal && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.75)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: 16 }}>
+          <div style={{ background: "#fff", borderRadius: 20, padding: 0, maxWidth: 900, width: "100%", maxHeight: "90vh", display: "flex", flexDirection: "column", boxShadow: "0 30px 80px rgba(0,0,0,0.3)", overflow: "hidden" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "20px 28px", borderBottom: "1px solid #f1f5f9" }}>
+              <div><h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: "#0f172a" }}>Listeyi Yazdır</h3><div style={{ fontSize: 12, color: "#94a3b8", marginTop: 3 }}>{visibleRecords.length} kayıt</div></div>
+              <div style={{ display: "flex", gap: 10 }}>
+                <button onClick={() => {
+                  const rows = visibleRecords.map(r => `<tr><td>${kayitKaynagi(r)}</td><td>${r.kayitAdi}</td><td>${(r.altNumuneler || []).map((a, i) => altHarf(i) + (a.islem ? "(" + a.islem + ")" : "")).join(" ") || "—"}</td><td>${r.kimden || "—"}</td><td>${r.numuneAdi || "—"}</td><td>${(r.analizler || []).map(a => a.tur).join(", ")}</td><td>${r.tarih || "—"}</td><td>${kayitDurumu(r)}</td></tr>`).join("");
+                  const win = window.open("", "_blank");
+                  win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>LabTrack GS</title><style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:Inter,sans-serif;font-size:11px;color:#0f172a;padding:24px}.header{display:flex;justify-content:space-between;margin-bottom:20px;padding-bottom:16px;border-bottom:2px solid #4c1d95}.logo{font-size:18px;font-weight:800;color:#4c1d95}.meta{text-align:right;font-size:10px;color:#64748b;line-height:1.8}table{width:100%;border-collapse:collapse;font-size:10px}thead tr{background:#4c1d95;color:#fff}thead th{padding:7px 10px;text-align:left;font-weight:700;white-space:nowrap}tbody tr:nth-child(even){background:#f8fafc}td{padding:6px 10px;vertical-align:top;border-bottom:1px solid #f1f5f9}@media print{@page{margin:1cm;size:A4 landscape}}</style></head><body><div class="header"><div><div class="logo">🧬 LabTrack GS</div><div style="font-size:10px;color:#64748b;margin-top:3px">Numune Analiz Kayıt Programı</div></div><div class="meta"><div><b>Tarih:</b> ${new Date().toLocaleString("tr-TR")}</div><div><b>Toplam:</b> ${visibleRecords.length} kayıt</div></div></div><table><thead><tr><th>Kaynak</th><th>Kayıt Adı</th><th>Alt Numuneler</th><th>Kimden</th><th>Numune</th><th>Analizler</th><th>Tarih</th><th>Durum</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
+                  win.document.close(); setTimeout(() => win.print(), 300);
+                }} style={{ padding: "9px 18px", borderRadius: 10, border: "none", background: "linear-gradient(135deg,#5b21b6,#8b5cf6)", color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>🖨️ Yazdır</button>
+                <button onClick={() => setShowPrintModal(false)} style={{ background: "none", border: "none", fontSize: 22, cursor: "pointer", color: "#94a3b8" }}>✕</button>
+              </div>
+            </div>
+            <div style={{ overflowY: "auto", padding: "0 0 8px" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <thead><tr style={{ background: "#f8fafc", borderBottom: "2px solid #e2e8f0", position: "sticky", top: 0 }}>{["Kayıt Adı", "Kimden", "Numune", "Analizler", "Tarih", "Durum"].map(h => (<th key={h} style={{ padding: "11px 14px", textAlign: "left", fontSize: 11, color: "#94a3b8", fontWeight: 700, whiteSpace: "nowrap" }}>{h}</th>))}</tr></thead>
+                <tbody>{visibleRecords.map((r, i) => (<tr key={r.id} style={{ borderBottom: "1px solid #f1f5f9", background: i % 2 === 0 ? "#fff" : "#fafbfc" }}><td style={{ padding: "10px 14px", fontWeight: 700, color: "#6d28d9", fontSize: 11, whiteSpace: "nowrap" }}>{r.kayitAdi}</td><td style={{ padding: "10px 14px", fontSize: 12, fontWeight: 600, color: "#0f172a" }}>{r.kimden}</td><td style={{ padding: "10px 14px", fontSize: 12, color: "#475569" }}>{r.numuneAdi || "—"}</td><td style={{ padding: "10px 14px" }}><div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>{(r.analizler || []).map(a => <TurBadge key={a.tur} tur={a.tur} />)}</div></td><td style={{ padding: "10px 14px", fontSize: 12, color: "#64748b", whiteSpace: "nowrap" }}>{r.tarih || "—"}</td><td style={{ padding: "10px 14px" }}><StatusBadge status={kayitDurumu(r)} /></td></tr>))}</tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteRecord && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.75)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }}>
+          <div style={{ background: "#fff", borderRadius: 16, padding: 32, maxWidth: 360, width: "90%", boxShadow: "0 20px 60px rgba(0,0,0,0.25)", textAlign: "center" }}>
+            <div style={{ fontSize: 40, marginBottom: 12 }}>🗑️</div><h3 style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 800, color: "#0f172a" }}>Kaydı Sil</h3><p style={{ fontSize: 13, color: "#64748b", marginBottom: 6 }}><b>{deleteRecord.kayitAdi}</b> kalıcı olarak silinecek.</p><p style={{ fontSize: 12, color: "#94a3b8", marginBottom: 24 }}>{deleteRecord.kimden} — {(deleteRecord.analizler || []).map(a => a.tur).join(", ")}</p>
+            <div style={{ display: "flex", gap: 10 }}><button onClick={() => setDeleteRecord(null)} style={{ flex: 1, padding: "11px", borderRadius: 10, border: "1.5px solid #e2e8f0", background: "#f8fafc", color: "#475569", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>İptal</button><button onClick={() => { setRecords(rs => rs.filter(r => r.id !== deleteRecord.id)); if (detailRecord && detailRecord.id === deleteRecord.id) setDetailRecord(null); setDeleteRecord(null); }} style={{ flex: 1, padding: "11px", borderRadius: 10, border: "none", background: "#dc2626", color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>Sil</button></div>
+          </div>
+        </div>
+      )}
+
+      {showNewRecord && <NewRecordModal deneyTipleri={deneyTipleri} stepTemplates={stepTemplates} allKisiler={allKisiAdlari} suggestedKod={nextKod(records, userKaynagi(currentUser))} currentUser={currentUser} onSave={handleNewRecord} onClose={() => setShowNewRecord(false)} />}
+      {printRecord && <PrintModal record={printRecord} onClose={() => setPrintRecord(null)} />}
+      {detailRecord && <RecordDetail record={detailRecord} onClose={() => setDetailRecord(null)} onPrint={() => setPrintRecord(detailRecord)} onUpdate={updateRecord} onDelete={(r) => setDeleteRecord(r)} onAddFiles={addFilesToRecord} />}
+    </div>
+  );
+}
+
+const fInp = { padding: "9px 12px", borderRadius: 9, border: "1.5px solid #e2e8f0", fontFamily: "'Inter', sans-serif", fontSize: 12, outline: "none", color: "#334155", background: "#f8fafc", width: "100%" };
+const fSelect = { padding: "9px 30px 9px 12px", borderRadius: 9, border: "1.5px solid #e2e8f0", fontFamily: "'Inter', sans-serif", fontSize: 12, outline: "none", color: "#334155", background: "#f8fafc url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5' stroke-linecap='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E\") no-repeat right 10px center", width: "100%", appearance: "none", WebkitAppearance: "none" };
+const actBtn = (bg, color) => ({ padding: "5px 8px", borderRadius: 7, border: `1px solid ${bg}`, background: bg, cursor: "pointer", fontSize: 13 });
+
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<App />);
+</script>
+</body>
+</html>
