@@ -40,11 +40,12 @@ const INITIAL_TYPES = [
 const DEFAULT_STEPS = ["Numune Kabul", "Numune Hazırlama", "Analiz", "Veri Değerlendirme", "Raporlama"];
 const INITIAL_STEP_TEMPLATES = INITIAL_TYPES.reduce((acc, t) => { acc[t] = [...DEFAULT_STEPS]; return acc; }, {});
 
-// Sadece iki hesap: Gulmira (anne → GS) ve Temel (baba → T). Ortak şifre.
+// Giriş yapan hesaplar: Gulmira (anne → GS), Temel (baba → T) ve admin. Üçü de admin yetkili. Ortak şifre.
 const ORTAK_SIFRE = "GSTReis7263";
 const INITIAL_USERS = [
   { id: 1, username: "Gulmira", password: ORTAK_SIFRE, role: "admin", name: "Gülmira" },
   { id: 2, username: "Temel",   password: ORTAK_SIFRE, role: "admin", name: "Temel" },
+  { id: 3, username: "admin",   password: ORTAK_SIFRE, role: "admin", name: "Admin" },
 ];
 
 const INITIAL_KISILER = [
@@ -1389,7 +1390,7 @@ function App() {
   const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
   useEffect(() => { const handler = () => setIsMobile(window.innerWidth < 768); window.addEventListener("resize", handler); return () => window.removeEventListener("resize", handler); }, []);
 
-  const [users, setUsers] = useState(() => loadState("anne_users_v2", INITIAL_USERS));
+  const [users, setUsers] = useState(() => loadState("anne_users_v3", INITIAL_USERS));
   const [records, setRecords] = useFireDoc("state/records", []);
   const [deneyTipleri, setDeneyTipleri] = useFireDoc("state/types", INITIAL_TYPES);
   const [stepTemplates, setStepTemplates] = useFireDoc("state/steps", INITIAL_STEP_TEMPLATES);
@@ -1424,7 +1425,7 @@ function App() {
   const [loginPass, setLoginPass] = useState("");
   const [loginErr, setLoginErr] = useState("");
 
-  useEffect(() => { saveState("anne_users_v2", users); }, [users]);
+  useEffect(() => { saveState("anne_users_v3", users); }, [users]);
   useEffect(() => {
     const db = getDb(); if (!db) return;
     let unsub = null;
@@ -1513,7 +1514,7 @@ function App() {
           <div style={{ marginBottom: 24 }}><label style={{ fontSize: 11, fontWeight: 700, color: "#c4b5fd", letterSpacing: 2, textTransform: "uppercase", display: "block", marginBottom: 8 }}>Şifre</label><EyeInput value={loginPass} onChange={e => setLoginPass(e.target.value)} onKeyDown={e => e.key === "Enter" && handleLogin()} style={{ width: "100%", padding: "12px 16px", borderRadius: 12, border: "1.5px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.08)", color: "#fff", fontFamily: "'Inter', sans-serif", fontSize: 14, outline: "none", boxSizing: "border-box" }} /></div>
           {loginErr && <div style={{ color: "#fca5a5", fontSize: 12, marginBottom: 16, textAlign: "center" }}>{loginErr}</div>}
           <button onClick={handleLogin} style={{ width: "100%", padding: "14px", borderRadius: 12, border: "none", background: "linear-gradient(135deg,#8b5cf6,#6d28d9)", color: "#fff", fontFamily: "'Inter', sans-serif", fontSize: 15, fontWeight: 700, cursor: "pointer", letterSpacing: 1 }}>GİRİŞ YAP</button>
-          <div style={{ marginTop: 24, padding: "14px 16px", background: "rgba(0,0,0,0.2)", borderRadius: 10, fontSize: 11, color: "#a78bfa", lineHeight: 1.7, textAlign: "center" }}>Kullanıcı adı: <span style={{ color: "#ddd6fe", fontWeight: 700 }}>Gulmira</span> veya <span style={{ color: "#ddd6fe", fontWeight: 700 }}>Temel</span></div>
+          <div style={{ marginTop: 24, padding: "14px 16px", background: "rgba(0,0,0,0.2)", borderRadius: 10, fontSize: 11, color: "#a78bfa", lineHeight: 1.7, textAlign: "center" }}>Kullanıcı adı: <span style={{ color: "#ddd6fe", fontWeight: 700 }}>Gulmira</span>, <span style={{ color: "#ddd6fe", fontWeight: 700 }}>Temel</span> veya <span style={{ color: "#ddd6fe", fontWeight: 700 }}>admin</span></div>
         </div>
       </div>
     </div>
