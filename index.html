@@ -18,7 +18,9 @@ const firebaseConfig = {
   messagingSenderId: "1061431100063",
   appId: "1:1061431100063:web:b3ac7a57fd90b9034718aa"
 };
-try { firebase.initializeApp(firebaseConfig); window.__db = firebase.firestore(); } catch (e) { console.error("Firebase init:", e); }
+window.__fbcfg = firebaseConfig;
+function __initFb(){ try { if (typeof firebase !== "undefined" && firebase.firestore) { if (!firebase.apps || !firebase.apps.length) firebase.initializeApp(firebaseConfig); window.__db = firebase.firestore(); return true; } } catch (e) { console.warn("Firebase init bekleniyor:", e && e.message); } return false; }
+if (!__initFb()) { window.addEventListener("load", __initFb); setTimeout(__initFb, 800); setTimeout(__initFb, 2500); }
 </script>
 <style>html,body{margin:0;padding:0;font-family:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif}#root{min-height:100vh}body,button,input,textarea,select,optgroup{font-family:inherit}</style>
 </head>
@@ -520,7 +522,7 @@ function DatePicker({ value, onChange, style }) {
 // ─── DOSYA OKUMA ─────────────────────────────────────────────────────────────
 // ─── FIREBASE / ORTAK VERI KATMANI ───────────────────────────────────────────
 const IMAGES_CACHE = {};
-function getDb() { return (typeof window !== "undefined" && window.__db) ? window.__db : null; }
+function getDb() { if (typeof window === "undefined") return null; if (window.__db) return window.__db; try { if (typeof firebase !== "undefined" && firebase.firestore) { if (!firebase.apps || !firebase.apps.length) firebase.initializeApp(window.__fbcfg); window.__db = firebase.firestore(); return window.__db; } } catch (e) {} return null; }
 function imgSrc(d) { if (!d) return ""; if (d.veri) return d.veri; if (d.imgId && IMAGES_CACHE[d.imgId]) return IMAGES_CACHE[d.imgId]; return ""; }
 function deepStripVeri(x) {
   if (Array.isArray(x)) return x.map(deepStripVeri);
