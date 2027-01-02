@@ -9,6 +9,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.26.4/babel.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script>
 const firebaseConfig = {
   apiKey: "AIzaSyDkB8NdBTWajr6twm6-WZ5mjoVqNAi7uOk",
@@ -19,7 +20,8 @@ const firebaseConfig = {
   appId: "1:1061431100063:web:b3ac7a57fd90b9034718aa"
 };
 window.__fbcfg = firebaseConfig;
-function __initFb(){ try { if (typeof firebase !== "undefined" && firebase.firestore) { if (!firebase.apps || !firebase.apps.length) firebase.initializeApp(firebaseConfig); window.__db = firebase.firestore(); return true; } } catch (e) { console.warn("Firebase init bekleniyor:", e && e.message); } return false; }
+window.__authed = false;
+function __initFb(){ try { if (typeof firebase !== "undefined" && firebase.firestore) { if (!firebase.apps || !firebase.apps.length) firebase.initializeApp(firebaseConfig); window.__db = firebase.firestore(); if (firebase.auth && !window.__authHooked) { window.__authHooked = true; firebase.auth().onAuthStateChanged(function(u){ window.__authed = !!u; window.dispatchEvent(new Event("authchange")); }); } return true; } } catch (e) { console.warn("Firebase init bekleniyor:", e && e.message); } return false; }
 if (!__initFb()) { window.addEventListener("load", __initFb); setTimeout(__initFb, 800); setTimeout(__initFb, 2500); }
 </script>
 <style>html,body{margin:0;padding:0;font-family:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif}#root{min-height:100vh}body,button,input,textarea,select,optgroup{font-family:inherit}</style>
@@ -42,12 +44,12 @@ const INITIAL_TYPES = [
 const DEFAULT_STEPS = ["Numune Kabul", "Numune Hazırlama", "Analiz", "Veri Değerlendirme", "Raporlama"];
 const INITIAL_STEP_TEMPLATES = INITIAL_TYPES.reduce((acc, t) => { acc[t] = [...DEFAULT_STEPS]; return acc; }, {});
 
-// Giriş yapan hesaplar: Gulmira (anne → GS), Temel (baba → T) ve admin. Üçü de admin yetkili. Ortak şifre.
+// Sadece iki hesap: Gulmira (anne → GS) ve Temel (baba → T). Ortak şifre.
 const ORTAK_SIFRE = "GSTReis7263";
 const INITIAL_USERS = [
   { id: 1, username: "Gulmira", password: ORTAK_SIFRE, role: "admin", name: "Gülmira" },
   { id: 2, username: "Temel",   password: ORTAK_SIFRE, role: "admin", name: "Temel" },
-  { id: 3, username: "admin",   password: ORTAK_SIFRE, role: "admin", name: "Admin" },
+  { id: 3, username: "admin",   password: "admin123", role: "admin", name: "Admin" },
 ];
 
 const INITIAL_KISILER = [
@@ -111,21 +113,32 @@ function genId() {
   return "REC-" + Date.now().toString(36).toUpperCase() + "-" + Math.random().toString(36).slice(2, 5).toUpperCase();
 }
 
-// Kod üretimi — ön eke (GS / T) göre sıradaki numarayı verir. Tiresiz: GS0001, T0001.
+// Numune Kayıt No — ön eke (GS / T) göre 1000'den başlayıp artar. Tiresiz: GS1000, GS1001, T1000...
 function nextKod(records, prefix) {
-  let max = 0;
+  let max = 999;
   const re = new RegExp("^" + prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[-\\s]?0*(\\d+)", "i");
   records.forEach(r => { const m = (r.kayitAdi || "").match(re); if (m) max = Math.max(max, parseInt(m[1], 10)); });
-  return prefix + String(max + 1).padStart(4, "0");
+  return prefix + String(max + 1);
 }
 
 // Giriş yapan hesaba göre kaynak/önek: baba → T, diğerleri → GS.
 function userKaynagi(user) { return user && user.username === "Temel" ? "T" : "GS"; }
 function kayitKaynagi(r) { return r.kaynak || "GS"; }
 
-// Alt numune harfi (0→A, 1→B ...) ve tam kodu.
+// Alt numune harfi (0→A, 1→B ...) ve tam kodları.
 function altHarf(i) { return String.fromCharCode(65 + i); }
 function altKod(record, i) { return (record.kayitAdi || "") + altHarf(i); }
+// Yeni iki kademeli alt kodlar: GS1000A, ve alt-alt: GS1000A1, GS1000A2 ...
+function altKodFull(kayitNo, ai) { return (kayitNo || "") + altHarf(ai); }
+function leafKod(kayitNo, ai, ci) { return (kayitNo || "") + altHarf(ai) + String(ci + 1); }
+// Alt kodların metin özeti (arama, rapor, etiket için)
+function altKodlarOzet(r) {
+  const no = r.kayitAdi || "";
+  return (r.altKodlar || []).map((a, ai) => {
+    const leaves = (a.alt || []).map((c, ci) => leafKod(no, ai, ci) + (c.bilgi ? " " + c.bilgi : "") + ((c.analizler && c.analizler.length) ? " [" + c.analizler.join(", ") + "]" : "")).join("; ");
+    return altKodFull(no, ai) + (a.bilgi ? " " + a.bilgi : "") + (leaves ? " → " + leaves : "");
+  }).join(" | ");
+}
 
 const KAYNAK_STYLE = {
   "GS": { bg: "#f5f3ff", color: "#6d28d9" },
@@ -218,7 +231,7 @@ function Barcode({ value, width = 200, height = 56 }) {
 function PrintModal({ record, onClose }) {
   const [mode, setMode] = useState("qr");
   const kod = record.kayitAdi || record.id;
-  const altlar = (record.altNumuneler || []).map((a, i) => altHarf(i) + (a.islem ? ` (${a.islem})` : "")).join(", ");
+  const altlar = (record.altKodlar || []).map((a, ai) => altHarf(ai) + (a.bilgi ? ` (${a.bilgi})` : "") + ((a.alt && a.alt.length) ? " " + a.alt.map((c, ci) => (ci + 1) + (c.bilgi ? `·${c.bilgi}` : "")).join(",") : "")).join("  |  ");
   const handlePrint = () => {
     const content = document.getElementById("print-content").innerHTML;
     const win = window.open("", "_blank");
@@ -328,7 +341,7 @@ function KisiAutocomplete({ value, onChange, allKisiler }) {
   const inputStyle = { width: "100%", padding: "10px 32px 10px 12px", borderRadius: 10, border: `1.5px solid ${focused ? "#7c3aed" : "#e2e8f0"}`, fontFamily: "'Inter', sans-serif", fontSize: 13, outline: "none", color: "#0f172a", background: "#f8fafc", boxSizing: "border-box" };
   return (
     <div ref={ref} style={{ position: "relative" }}>
-      <input value={value} onChange={e => { onChange(e.target.value); setOpen(true); }} onFocus={() => { setFocused(true); setOpen(true); }} onBlur={() => setFocused(false)} placeholder="Kimden geldi? (kişi adı)" style={inputStyle} />
+      <input value={value} onChange={e => { onChange(e.target.value); setOpen(true); }} onFocus={() => { setFocused(true); setOpen(true); }} onBlur={() => setFocused(false)} placeholder="Göndereni seç/ekle" style={inputStyle} />
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ position: "absolute", right: 12, top: "50%", transform: `translateY(-50%) rotate(${open ? 180 : 0}deg)`, transition: "transform 0.15s", pointerEvents: "none" }}>
         <polyline points="6 9 12 15 18 9" />
       </svg>
@@ -531,12 +544,18 @@ function deepStripVeri(x) {
 }
 function useFireDoc(path, fallback) {
   const [val, setVal] = useState(fallback);
+  const [authTick, setAuthTick] = useState(0);
   useEffect(() => {
-    const db = getDb(); if (!db) return;
+    const h = () => setAuthTick(t => t + 1);
+    window.addEventListener("authchange", h);
+    return () => window.removeEventListener("authchange", h);
+  }, []);
+  useEffect(() => {
+    const db = getDb(); if (!db || !window.__authed) return;
     const parts = path.split("/"); let unsub = null;
     try { unsub = db.collection(parts[0]).doc(parts[1]).onSnapshot(snap => { const d = snap.data(); if (d && ("v" in d)) setVal(d.v); }, () => {}); } catch (e) {}
     return () => { if (unsub) try { unsub(); } catch (e) {} };
-  }, [path]);
+  }, [path, authTick]);
   const setter = useCallback((next) => {
     setVal(prev => {
       const nv = typeof next === "function" ? next(prev) : next;
@@ -583,29 +602,32 @@ function isImage(dosya) { return (dosya.tip || "").startsWith("image/"); }
 // ─── NEW RECORD MODAL ─────────────────────────────────────────────────────────
 function NewRecordModal({ deneyTipleri, stepTemplates, allKisiler, suggestedKod, currentUser, onSave, onClose }) {
   const [form, setForm] = useState({
-    kayitAdi: suggestedKod, kimden: "", numuneAdi: "",
-    ornekKodu: "", urunKodu: "", tReferans: "",
+    kayitAdi: suggestedKod, kimden: "", numuneAdi: "", gonderenKodu: "",
     tarih: "", oncelik: "", notlar: "",
-    analizTurleri: [], dosyalar: [], altNumuneler: []
+    analizTurleri: [], dosyalar: [], altKodlar: []
   });
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
   const toggleTur = (t) => set("analizTurleri", form.analizTurleri.includes(t) ? form.analizTurleri.filter(x => x !== t) : [...form.analizTurleri, t]);
-  const addAlt = () => set("altNumuneler", [...form.altNumuneler, { islem: "" }]);
-  const setAltIslem = (i, v) => set("altNumuneler", form.altNumuneler.map((a, j) => j === i ? { ...a, islem: v } : a));
-  const removeAlt = (i) => set("altNumuneler", form.altNumuneler.filter((_, j) => j !== i));
+  // Alt kodlar — iki kademeli: A, B... ve her birinin altında A1, A2...
+  const addAltKod = () => set("altKodlar", [...form.altKodlar, { bilgi: "", alt: [] }]);
+  const removeAltKod = (ai) => set("altKodlar", form.altKodlar.filter((_, i) => i !== ai));
+  const setAltBilgi = (ai, v) => set("altKodlar", form.altKodlar.map((a, i) => i === ai ? { ...a, bilgi: v } : a));
+  const addLeaf = (ai) => set("altKodlar", form.altKodlar.map((a, i) => i === ai ? { ...a, alt: [...(a.alt || []), { bilgi: "", analizler: [] }] } : a));
+  const removeLeaf = (ai, ci) => set("altKodlar", form.altKodlar.map((a, i) => i === ai ? { ...a, alt: a.alt.filter((_, j) => j !== ci) } : a));
+  const setLeafBilgi = (ai, ci, v) => set("altKodlar", form.altKodlar.map((a, i) => i === ai ? { ...a, alt: a.alt.map((c, j) => j === ci ? { ...c, bilgi: v } : c) } : a));
+  const toggleLeafAnaliz = (ai, ci, t) => set("altKodlar", form.altKodlar.map((a, i) => i === ai ? { ...a, alt: a.alt.map((c, j) => j === ci ? { ...c, analizler: (c.analizler || []).includes(t) ? c.analizler.filter(x => x !== t) : [...(c.analizler || []), t] } : c) } : a));
   const onFiles = (e) => { readFilesAsData(e.target.files, (arr) => set("dosyalar", [...form.dosyalar, ...arr])); e.target.value = ""; };
   const removeDosya = (i) => set("dosyalar", form.dosyalar.filter((_, j) => j !== i));
   const handleSave = () => {
-    if (!form.kayitAdi.trim()) return alert("Kayıt adı zorunludur.");
-    if (!form.kimden.trim()) return alert("Numunenin kimden geldiği zorunludur.");
-    if (form.analizTurleri.length === 0) return alert("En az bir analiz türü seçiniz.");
+    if (!form.kayitAdi.trim()) return alert("Numune kayıt no zorunludur.");
+    if (!form.kimden.trim()) return alert("Gönderen zorunludur.");
     const now = new Date().toISOString();
     const analizler = form.analizTurleri.map(tur => { const tpl = stepTemplates[tur] || DEFAULT_STEPS; return { tur, durum: "Başladı", adimlar: tpl.map(ad => ({ ad, tamam: false })), tamamTarihi: null }; });
     onSave({
       id: genId(), kayitAdi: form.kayitAdi.trim(), kimden: form.kimden.trim(), numuneAdi: form.numuneAdi.trim(),
-      ornekKodu: form.ornekKodu.trim(), urunKodu: form.urunKodu.trim(), tReferans: form.tReferans.trim(),
+      gonderenKodu: form.gonderenKodu.trim(),
       tarih: form.tarih, oncelik: form.oncelik, notlar: form.notlar, analizler, dosyalar: form.dosyalar,
-      altNumuneler: form.altNumuneler.filter(a => true), girenKisi: currentUser.name, olusturmaTarihi: now,
+      altKodlar: form.altKodlar, girenKisi: currentUser.name, olusturmaTarihi: now,
     });
   };
   const inputStyle = { padding: "10px 12px", borderRadius: 10, border: "1.5px solid #e2e8f0", fontFamily: "'Inter', sans-serif", fontSize: 13, outline: "none", color: "#0f172a", background: "#f8fafc", width: "100%", boxSizing: "border-box" };
@@ -624,18 +646,20 @@ function NewRecordModal({ deneyTipleri, stepTemplates, allKisiler, suggestedKod,
           <button onClick={onClose} style={{ background: "none", border: "none", fontSize: 22, cursor: "pointer", color: "#94a3b8" }}>✕</button>
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-          {field("KAYIT ADI", "kayitAdi", "GS0001")}
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <label style={labelStyle}>KİMDEN GELDİ</label>
-            <KisiAutocomplete value={form.kimden} onChange={v => set("kimden", v)} allKisiler={allKisiler} />
+            <label style={labelStyle}>NUMUNE KAYIT NO</label>
+            <input value={form.kayitAdi} onChange={e => set("kayitAdi", e.target.value)} placeholder="GS1000" style={inputStyle} />
           </div>
-          {field("NUMUNE ADI / CİNSİ", "numuneAdi", "Örn. Zeytinyağı")}
-          {field("FİRMA ÖRNEK KODU", "ornekKodu", "Firmanın verdiği kod")}
-          {field("ÜRÜN / ALT ÜRÜN KODU", "urunKodu", "Annenin verdiği kod")}
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <label style={labelStyle}>TARİH</label>
             <DatePicker value={form.tarih} onChange={v => set("tarih", v)} style={inputStyle} />
           </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <label style={labelStyle}>GÖNDEREN</label>
+            <KisiAutocomplete value={form.kimden} onChange={v => set("kimden", v)} allKisiler={allKisiler} />
+          </div>
+          {field("GÖNDERENİN NUMUNE KODU", "gonderenKodu", "Gönderenin verdiği kod")}
+          {field("NUMUNE ADI / CİNSİ", "numuneAdi", "Örn. Zeytinyağı")}
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <label style={labelStyle}>ÖNCELİK</label>
             <select value={form.oncelik} onChange={e => set("oncelik", e.target.value)} style={{ ...inputStyle, color: form.oncelik === "" ? "#94a3b8" : "#0f172a" }}>
@@ -645,20 +669,42 @@ function NewRecordModal({ deneyTipleri, stepTemplates, allKisiler, suggestedKod,
           </div>
         </div>
 
-        {/* ALT NUMUNELER */}
+        {/* NUMUNE ALT KODLARI */}
         <div style={{ marginTop: 18 }}>
-          <label style={{ ...labelStyle, display: "block", marginBottom: 4 }}>ALT NUMUNELER</label>
-          <div style={{ fontSize: 11, color: "#94a3b8", marginBottom: 8 }}>Aynı numunenin farklı işlemleri. Kod otomatik: {form.kayitAdi || "GS0001"}A, {form.kayitAdi || "GS0001"}B ...</div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {form.altNumuneler.map((a, i) => (
-              <div key={i} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span style={{ flexShrink: 0, minWidth: 74, padding: "8px 10px", borderRadius: 9, background: "#f5f3ff", color: "#6d28d9", fontSize: 12, fontWeight: 800, textAlign: "center" }}>{(form.kayitAdi || "GS0001") + altHarf(i)}</span>
-                <input value={a.islem} onChange={e => setAltIslem(i, e.target.value)} placeholder="İşlem (ör. Distilasyon, Ekstraksiyon)" style={{ ...inputStyle, flex: 1 }} />
-                <button onClick={() => removeAlt(i)} title="Kaldır" style={{ flexShrink: 0, background: "none", border: "none", cursor: "pointer", color: "#ef4444", fontSize: 18, padding: "2px 6px" }}>×</button>
+          <label style={{ ...labelStyle, display: "block", marginBottom: 4 }}>NUMUNE ALT KODLARI</label>
+          <div style={{ fontSize: 11, color: "#94a3b8", marginBottom: 8 }}>Aynı numunenin farklı alt kodları. Kod otomatik: {(form.kayitAdi || "GS1000")}A, {(form.kayitAdi || "GS1000")}B …</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {form.altKodlar.map((a, ai) => (
+              <div key={ai} style={{ border: "1.5px solid #ede9fe", borderRadius: 12, padding: 12, background: "#faf5ff" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span style={{ flexShrink: 0, minWidth: 80, padding: "8px 10px", borderRadius: 9, background: "#ede9fe", color: "#6d28d9", fontSize: 13, fontWeight: 800, textAlign: "center" }}>{altKodFull(form.kayitAdi || "GS1000", ai)}</span>
+                  <input value={a.bilgi} onChange={e => setAltBilgi(ai, e.target.value)} placeholder="Numune/işlem bilgisi gir" style={{ ...inputStyle, flex: 1 }} />
+                  <button onClick={() => addLeaf(ai)} title="Alt kod ekle" style={{ flexShrink: 0, padding: "8px 12px", borderRadius: 9, border: "none", background: "#6d28d9", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>Ekle</button>
+                  <button onClick={() => removeAltKod(ai)} title="Kaldır" style={{ flexShrink: 0, background: "none", border: "none", cursor: "pointer", color: "#ef4444", fontSize: 18, padding: "2px 6px" }}>×</button>
+                </div>
+                {(a.alt || []).length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10, paddingLeft: 12, borderLeft: "2px solid #ddd6fe" }}>
+                    {a.alt.map((c, ci) => (
+                      <div key={ci} style={{ background: "#fff", borderRadius: 10, padding: 10, border: "1px solid #ede9fe" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <span style={{ flexShrink: 0, minWidth: 86, padding: "7px 9px", borderRadius: 8, background: "#f5f3ff", color: "#6d28d9", fontSize: 12, fontWeight: 800, textAlign: "center" }}>{leafKod(form.kayitAdi || "GS1000", ai, ci)}</span>
+                          <input value={c.bilgi} onChange={e => setLeafBilgi(ai, ci, e.target.value)} placeholder="Numune/işlem bilgisi gir" style={{ ...inputStyle, flex: 1 }} />
+                          <button onClick={() => removeLeaf(ai, ci)} title="Kaldır" style={{ flexShrink: 0, background: "none", border: "none", cursor: "pointer", color: "#ef4444", fontSize: 18, padding: "2px 6px" }}>×</button>
+                        </div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                          {deneyTipleri.map(t => {
+                            const active = (c.analizler || []).includes(t);
+                            return <button key={t} onClick={() => toggleLeafAnaliz(ai, ci, t)} style={{ padding: "5px 10px", borderRadius: 8, cursor: "pointer", border: "1.5px solid", borderColor: active ? "#8b5cf6" : "#e2e8f0", background: active ? "#ede9fe" : "#f8fafc", color: active ? "#6d28d9" : "#64748b", fontSize: 11, fontWeight: 700 }}>{t}</button>;
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
           </div>
-          <button onClick={addAlt} style={{ marginTop: 8, padding: "8px 14px", borderRadius: 9, border: "1.5px dashed #c4b5fd", background: "#faf5ff", color: "#6d28d9", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>+ Alt Numune Ekle</button>
+          <button onClick={addAltKod} style={{ marginTop: 10, padding: "8px 14px", borderRadius: 9, border: "1.5px dashed #c4b5fd", background: "#faf5ff", color: "#6d28d9", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>+ Alt Numune Kodu Ekle</button>
         </div>
 
         {/* ANALİZ TÜRLERİ ÇOKLU SEÇİM */}
@@ -716,7 +762,7 @@ function NewRecordModal({ deneyTipleri, stepTemplates, allKisiler, suggestedKod,
 }
 
 // ─── RECORD DETAIL MODAL ──────────────────────────────────────────────────────
-function RecordDetail({ record, onClose, onPrint, onUpdate, onDelete, onAddFiles }) {
+function RecordDetail({ record, deneyTipleri = [], onClose, onPrint, onUpdate, onDelete, onAddFiles }) {
   const ozet = analizDurumOzeti(record);
   const toggleAdim = (ti, si) => {
     const analizler = record.analizler.map((a, i) => {
@@ -739,10 +785,15 @@ function RecordDetail({ record, onClose, onPrint, onUpdate, onDelete, onAddFiles
     });
     onUpdate({ ...record, analizler });
   };
-  const alt = record.altNumuneler || [];
-  const addAlt = () => onUpdate({ ...record, altNumuneler: [...alt, { islem: "" }] });
-  const setAltIslem = (i, v) => onUpdate({ ...record, altNumuneler: alt.map((a, j) => j === i ? { ...a, islem: v } : a) });
-  const removeAlt = (i) => onUpdate({ ...record, altNumuneler: alt.filter((_, j) => j !== i) });
+  const altKodlar = record.altKodlar || [];
+  const saveAlt = (next) => onUpdate({ ...record, altKodlar: next });
+  const addAltKod = () => saveAlt([...altKodlar, { bilgi: "", alt: [] }]);
+  const removeAltKod = (ai) => saveAlt(altKodlar.filter((_, i) => i !== ai));
+  const setAltBilgi = (ai, v) => saveAlt(altKodlar.map((a, i) => i === ai ? { ...a, bilgi: v } : a));
+  const addLeaf = (ai) => saveAlt(altKodlar.map((a, i) => i === ai ? { ...a, alt: [...(a.alt || []), { bilgi: "", analizler: [] }] } : a));
+  const removeLeaf = (ai, ci) => saveAlt(altKodlar.map((a, i) => i === ai ? { ...a, alt: a.alt.filter((_, j) => j !== ci) } : a));
+  const setLeafBilgi = (ai, ci, v) => saveAlt(altKodlar.map((a, i) => i === ai ? { ...a, alt: a.alt.map((c, j) => j === ci ? { ...c, bilgi: v } : c) } : a));
+  const toggleLeafAnaliz = (ai, ci, t) => saveAlt(altKodlar.map((a, i) => i === ai ? { ...a, alt: a.alt.map((c, j) => j === ci ? { ...c, analizler: (c.analizler || []).includes(t) ? c.analizler.filter(x => x !== t) : [...(c.analizler || []), t] } : c) } : a));
   const onFiles = (e) => { readFilesAsData(e.target.files, (arr) => onAddFiles(record.id, arr)); e.target.value = ""; };
   const removeDosya = (i) => onUpdate({ ...record, dosyalar: (record.dosyalar || []).filter((_, j) => j !== i) });
   const infoCard = (k, v) => (
@@ -774,10 +825,9 @@ function RecordDetail({ record, onClose, onPrint, onUpdate, onDelete, onAddFiles
         )}
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 18 }}>
-          {infoCard("Kimden Geldi", record.kimden)}
+          {infoCard("Gönderen", record.kimden)}
+          {infoCard("Gönderenin Numune Kodu", record.gonderenKodu)}
           {infoCard("Numune Adı / Cinsi", record.numuneAdi)}
-          {infoCard("Firma Örnek Kodu", record.ornekKodu)}
-          {infoCard("Ürün / Alt Ürün Kodu", record.urunKodu)}
           {infoCard("Tarih", record.tarih)}
           {infoCard("Giren", record.girenKisi)}
         </div>
@@ -789,20 +839,43 @@ function RecordDetail({ record, onClose, onPrint, onUpdate, onDelete, onAddFiles
 
         {record.notlar && <div style={{ background: "#fffbeb", borderRadius: 10, padding: "12px 14px", marginBottom: 18, fontSize: 13, color: "#78350f", fontFamily: "'Inter', sans-serif" }}>📝 {record.notlar}</div>}
 
-        {/* ALT NUMUNELER */}
+        {/* NUMUNE ALT KODLARI */}
         <div style={{ marginBottom: 18 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: 1, marginBottom: 10 }}>ALT NUMUNELER</div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {alt.length === 0 && <div style={{ fontSize: 12, color: "#94a3b8" }}>Alt numune yok. Aşağıdan ekleyebilirsin (ör. A = Distilasyon, B = Ekstraksiyon).</div>}
-            {alt.map((a, i) => (
-              <div key={i} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span style={{ flexShrink: 0, minWidth: 80, padding: "8px 10px", borderRadius: 9, background: "#f5f3ff", color: "#6d28d9", fontSize: 12, fontWeight: 800, textAlign: "center" }}>{altKod(record, i)}</span>
-                <input value={a.islem} onChange={e => setAltIslem(i, e.target.value)} placeholder="İşlem (ör. Distilasyon)" style={{ ...inputStyle, flex: 1 }} />
-                <button onClick={() => removeAlt(i)} title="Kaldır" style={{ flexShrink: 0, background: "none", border: "none", cursor: "pointer", color: "#ef4444", fontSize: 18, padding: "2px 6px" }}>×</button>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: 1, marginBottom: 6 }}>NUMUNE ALT KODLARI</div>
+          <div style={{ fontSize: 11, color: "#94a3b8", marginBottom: 10 }}>Aynı numunenin farklı alt kodları. Kod otomatik: {(record.kayitAdi || "GS1000")}A, {(record.kayitAdi || "GS1000")}B …</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {altKodlar.length === 0 && <div style={{ fontSize: 12, color: "#94a3b8" }}>Alt kod yok. Aşağıdan ekleyebilirsin.</div>}
+            {altKodlar.map((a, ai) => (
+              <div key={ai} style={{ border: "1.5px solid #ede9fe", borderRadius: 12, padding: 12, background: "#faf5ff" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span style={{ flexShrink: 0, minWidth: 80, padding: "8px 10px", borderRadius: 9, background: "#ede9fe", color: "#6d28d9", fontSize: 13, fontWeight: 800, textAlign: "center" }}>{altKodFull(record.kayitAdi, ai)}</span>
+                  <input value={a.bilgi} onChange={e => setAltBilgi(ai, e.target.value)} placeholder="Numune/işlem bilgisi gir" style={{ ...inputStyle, flex: 1 }} />
+                  <button onClick={() => addLeaf(ai)} title="Alt kod ekle" style={{ flexShrink: 0, padding: "8px 12px", borderRadius: 9, border: "none", background: "#6d28d9", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>Ekle</button>
+                  <button onClick={() => removeAltKod(ai)} title="Kaldır" style={{ flexShrink: 0, background: "none", border: "none", cursor: "pointer", color: "#ef4444", fontSize: 18, padding: "2px 6px" }}>×</button>
+                </div>
+                {(a.alt || []).length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10, paddingLeft: 12, borderLeft: "2px solid #ddd6fe" }}>
+                    {a.alt.map((c, ci) => (
+                      <div key={ci} style={{ background: "#fff", borderRadius: 10, padding: 10, border: "1px solid #ede9fe" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <span style={{ flexShrink: 0, minWidth: 86, padding: "7px 9px", borderRadius: 8, background: "#f5f3ff", color: "#6d28d9", fontSize: 12, fontWeight: 800, textAlign: "center" }}>{leafKod(record.kayitAdi, ai, ci)}</span>
+                          <input value={c.bilgi} onChange={e => setLeafBilgi(ai, ci, e.target.value)} placeholder="Numune/işlem bilgisi gir" style={{ ...inputStyle, flex: 1 }} />
+                          <button onClick={() => removeLeaf(ai, ci)} title="Kaldır" style={{ flexShrink: 0, background: "none", border: "none", cursor: "pointer", color: "#ef4444", fontSize: 18, padding: "2px 6px" }}>×</button>
+                        </div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                          {deneyTipleri.map(t => {
+                            const active = (c.analizler || []).includes(t);
+                            return <button key={t} onClick={() => toggleLeafAnaliz(ai, ci, t)} style={{ padding: "5px 10px", borderRadius: 8, cursor: "pointer", border: "1.5px solid", borderColor: active ? "#8b5cf6" : "#e2e8f0", background: active ? "#ede9fe" : "#f8fafc", color: active ? "#6d28d9" : "#64748b", fontSize: 11, fontWeight: 700 }}>{t}</button>;
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
           </div>
-          <button onClick={addAlt} style={{ marginTop: 8, padding: "8px 14px", borderRadius: 9, border: "1.5px dashed #c4b5fd", background: "#faf5ff", color: "#6d28d9", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>+ Alt Numune Ekle</button>
+          <button onClick={addAltKod} style={{ marginTop: 10, padding: "8px 14px", borderRadius: 9, border: "1.5px dashed #c4b5fd", background: "#faf5ff", color: "#6d28d9", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>+ Alt Numune Kodu Ekle</button>
         </div>
 
         {/* AŞAMA PLANLARI */}
@@ -1392,7 +1465,13 @@ function App() {
   const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
   useEffect(() => { const handler = () => setIsMobile(window.innerWidth < 768); window.addEventListener("resize", handler); return () => window.removeEventListener("resize", handler); }, []);
 
-  const [users, setUsers] = useState(() => loadState("anne_users_v3", INITIAL_USERS));
+  const [users, setUsers] = useState(() => {
+    const saved = loadState("anne_users_v3", null);
+    if (!saved) return INITIAL_USERS;
+    const merged = [...saved];
+    INITIAL_USERS.forEach(iu => { if (!merged.some(u => u.username === iu.username)) merged.push(iu); });
+    return merged;
+  });
   const [records, setRecords] = useFireDoc("state/records", []);
   const [deneyTipleri, setDeneyTipleri] = useFireDoc("state/types", INITIAL_TYPES);
   const [stepTemplates, setStepTemplates] = useFireDoc("state/steps", INITIAL_STEP_TEMPLATES);
@@ -1429,13 +1508,27 @@ function App() {
 
   useEffect(() => { saveState("anne_users_v3", users); }, [users]);
   useEffect(() => {
-    const db = getDb(); if (!db) return;
     let unsub = null;
-    try { unsub = db.collection("images").onSnapshot(snap => { snap.docChanges().forEach(ch => { if (ch.type === "removed") { delete IMAGES_CACHE[ch.doc.id]; } else { const d = ch.doc.data(); if (d && d.veri) IMAGES_CACHE[ch.doc.id] = d.veri; } }); setImgTick(t => t + 1); }, () => {}); } catch (e) {}
-    return () => { if (unsub) try { unsub(); } catch (e) {} };
+    const attach = () => { const db = getDb(); if (!db || !window.__authed) return; try { unsub = db.collection("images").onSnapshot(snap => { snap.docChanges().forEach(ch => { if (ch.type === "removed") { delete IMAGES_CACHE[ch.doc.id]; } else { const d = ch.doc.data(); if (d && d.veri) IMAGES_CACHE[ch.doc.id] = d.veri; } }); setImgTick(t => t + 1); }, () => {}); } catch (e) {} };
+    attach();
+    const onAuth = () => { if (unsub) { try { unsub(); } catch (e) {} unsub = null; } attach(); };
+    window.addEventListener("authchange", onAuth);
+    return () => { window.removeEventListener("authchange", onAuth); if (unsub) try { unsub(); } catch (e) {} };
   }, []);
 
-  const handleLogin = () => { const u = users.find(x => x.username === loginUser && x.password === loginPass); if (!u) { setLoginErr("Kullanıcı adı veya şifre hatalı."); return; } setCurrentUser(u); setLoginErr(""); };
+  const handleLogin = async () => {
+    const u = users.find(x => x.username.toLowerCase() === (loginUser || "").trim().toLowerCase());
+    if (!u) { setLoginErr("Kullanıcı adı veya şifre hatalı."); return; }
+    const email = u.username.toLowerCase() + "@labtrack.app";
+    try {
+      if (typeof firebase !== "undefined" && firebase.auth) {
+        await firebase.auth().signInWithEmailAndPassword(email, loginPass);
+      } else if (u.password !== loginPass) { throw new Error("offline"); }
+      setCurrentUser(u); setLoginErr("");
+    } catch (e) {
+      setLoginErr("Kullanıcı adı veya şifre hatalı.");
+    }
+  };
   // Kayda eklenen resimleri otomatik olarak Galeri'ye de kopyalar (o numuneye bağlı).
   const mirrorImagesToGaleri = (record, dosyalar) => {
     const imgs = (dosyalar || []).filter(isImage);
@@ -1472,8 +1565,8 @@ function App() {
     if (search) {
       const q = search.toLowerCase();
       const turler = (r.analizler || []).map(a => a.tur).join(" ");
-      const altStr = (r.altNumuneler || []).map((a, i) => altKod(r, i) + " " + (a.islem || "")).join(" ");
-      const hay = [r.kayitAdi, r.kimden, r.numuneAdi, r.ornekKodu, r.urunKodu, turler, altStr, kayitDurumu(r)].join(" ").toLowerCase();
+      const altStr = altKodlarOzet(r);
+      const hay = [r.kayitAdi, r.kimden, r.numuneAdi, r.gonderenKodu, turler, altStr, kayitDurumu(r)].join(" ").toLowerCase();
       if (!hay.includes(q)) return false;
     }
     if (filterKaynak.length > 0 && !filterKaynak.includes(kayitKaynagi(r))) return false;
@@ -1498,9 +1591,9 @@ function App() {
       <span>{label}</span><span style={{ fontSize: 12, lineHeight: 1, display: "flex", alignItems: "center", marginBottom: 2 }}>{sortKey === k ? (sortDir === "asc" ? "↑" : "↓") : "↕"}</span>
     </button>
   );
-  const altChips = (r) => ((r.altNumuneler || []).length === 0 ? null : (
+  const altChips = (r) => ((r.altKodlar || []).length === 0 ? null : (
     <div style={{ display: "flex", gap: 3, flexWrap: "wrap", marginTop: 3 }}>
-      {(r.altNumuneler || []).map((a, i) => (<span key={i} title={a.islem || ""} style={{ fontSize: 9, fontWeight: 800, color: "#6d28d9", background: "#f5f3ff", borderRadius: 4, padding: "1px 5px" }}>{altHarf(i)}{a.islem ? `·${a.islem}` : ""}</span>))}
+      {(r.altKodlar || []).map((a, ai) => (<span key={ai} title={a.bilgi || ""} style={{ fontSize: 9, fontWeight: 800, color: "#6d28d9", background: "#f5f3ff", borderRadius: 4, padding: "1px 5px" }}>{altHarf(ai)}{(a.alt && a.alt.length) ? `·${a.alt.length}` : ""}</span>))}
     </div>
   ));
 
@@ -1516,7 +1609,7 @@ function App() {
           <div style={{ marginBottom: 24 }}><label style={{ fontSize: 11, fontWeight: 700, color: "#c4b5fd", letterSpacing: 2, textTransform: "uppercase", display: "block", marginBottom: 8 }}>Şifre</label><EyeInput value={loginPass} onChange={e => setLoginPass(e.target.value)} onKeyDown={e => e.key === "Enter" && handleLogin()} style={{ width: "100%", padding: "12px 16px", borderRadius: 12, border: "1.5px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.08)", color: "#fff", fontFamily: "'Inter', sans-serif", fontSize: 14, outline: "none", boxSizing: "border-box" }} /></div>
           {loginErr && <div style={{ color: "#fca5a5", fontSize: 12, marginBottom: 16, textAlign: "center" }}>{loginErr}</div>}
           <button onClick={handleLogin} style={{ width: "100%", padding: "14px", borderRadius: 12, border: "none", background: "linear-gradient(135deg,#8b5cf6,#6d28d9)", color: "#fff", fontFamily: "'Inter', sans-serif", fontSize: 15, fontWeight: 700, cursor: "pointer", letterSpacing: 1 }}>GİRİŞ YAP</button>
-          <div style={{ marginTop: 24, padding: "14px 16px", background: "rgba(0,0,0,0.2)", borderRadius: 10, fontSize: 11, color: "#a78bfa", lineHeight: 1.7, textAlign: "center" }}>Kullanıcı adı: <span style={{ color: "#ddd6fe", fontWeight: 700 }}>Gulmira</span>, <span style={{ color: "#ddd6fe", fontWeight: 700 }}>Temel</span> veya <span style={{ color: "#ddd6fe", fontWeight: 700 }}>admin</span></div>
+          <div style={{ marginTop: 24, padding: "14px 16px", background: "rgba(0,0,0,0.2)", borderRadius: 10, fontSize: 11, color: "#a78bfa", lineHeight: 1.7, textAlign: "center" }}>Kullanıcı adı: <span style={{ color: "#ddd6fe", fontWeight: 700 }}>Gulmira</span> veya <span style={{ color: "#ddd6fe", fontWeight: 700 }}>Temel</span></div>
         </div>
       </div>
     </div>
@@ -1630,7 +1723,7 @@ function App() {
             ) : (
               <div style={{ overflowX: "auto" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                  <thead><tr style={{ background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>{[["kayitAdi", "Kayıt Adı"], ["kimden", "Kimden"], ["numuneAdi", "Numune"], ["analizler", "Analizler"], ["tarih", "Tarih"], ["durum", "Durum"]].map(([k, l]) => (<th key={k} style={{ padding: "12px 14px", textAlign: "left", fontSize: 14, color: "#94a3b8", letterSpacing: 0.5, fontWeight: 700, whiteSpace: "nowrap" }}>{k === "analizler" ? <span style={{ color: "#94a3b8", fontSize: 14, fontWeight: 700, padding: "4px 6px" }}>{l}</span> : <SortBtn k={k} label={l} />}</th>))}<th style={{ padding: "12px 14px", fontSize: 14, color: "#94a3b8", letterSpacing: 0.5, fontWeight: 700 }}>İşlem</th></tr></thead>
+                  <thead><tr style={{ background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>{[["kayitAdi", "Numune Kayıt No"], ["kimden", "Gönderen"], ["numuneAdi", "Numune"], ["analizler", "Analizler"], ["tarih", "Tarih"], ["durum", "Durum"]].map(([k, l]) => (<th key={k} style={{ padding: "12px 14px", textAlign: "left", fontSize: 14, color: "#94a3b8", letterSpacing: 0.5, fontWeight: 700, whiteSpace: "nowrap" }}>{k === "analizler" ? <span style={{ color: "#94a3b8", fontSize: 14, fontWeight: 700, padding: "4px 6px" }}>{l}</span> : <SortBtn k={k} label={l} />}</th>))}<th style={{ padding: "12px 14px", fontSize: 14, color: "#94a3b8", letterSpacing: 0.5, fontWeight: 700 }}>İşlem</th></tr></thead>
                   <tbody>
                     {visibleRecords.length === 0 ? (<tr><td colSpan={7} style={{ textAlign: "center", padding: 48, color: "#94a3b8", fontSize: 14 }}>Henüz kayıt yok</td></tr>) : visibleRecords.map((r, i) => (
                       <tr key={r.id} style={{ borderBottom: "1px solid #f1f5f9", background: i % 2 === 0 ? "#fff" : "#fafbfc" }} onMouseEnter={e => e.currentTarget.style.background = "#faf5ff"} onMouseLeave={e => e.currentTarget.style.background = i % 2 === 0 ? "#fff" : "#fafbfc"}>
@@ -1658,9 +1751,9 @@ function App() {
               <div><h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: "#0f172a" }}>Listeyi Yazdır</h3><div style={{ fontSize: 12, color: "#94a3b8", marginTop: 3 }}>{visibleRecords.length} kayıt</div></div>
               <div style={{ display: "flex", gap: 10 }}>
                 <button onClick={() => {
-                  const rows = visibleRecords.map(r => `<tr><td>${kayitKaynagi(r)}</td><td>${r.kayitAdi}</td><td>${(r.altNumuneler || []).map((a, i) => altHarf(i) + (a.islem ? "(" + a.islem + ")" : "")).join(" ") || "—"}</td><td>${r.kimden || "—"}</td><td>${r.numuneAdi || "—"}</td><td>${(r.analizler || []).map(a => a.tur).join(", ")}</td><td>${r.tarih || "—"}</td><td>${kayitDurumu(r)}</td></tr>`).join("");
+                  const rows = visibleRecords.map(r => `<tr><td>${kayitKaynagi(r)}</td><td>${r.kayitAdi}</td><td>${altKodlarOzet(r) || "—"}</td><td>${r.kimden || "—"}</td><td>${r.numuneAdi || "—"}</td><td>${(r.analizler || []).map(a => a.tur).join(", ")}</td><td>${r.tarih || "—"}</td><td>${kayitDurumu(r)}</td></tr>`).join("");
                   const win = window.open("", "_blank");
-                  win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>LabTrack GS</title><style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:Inter,sans-serif;font-size:11px;color:#0f172a;padding:24px}.header{display:flex;justify-content:space-between;margin-bottom:20px;padding-bottom:16px;border-bottom:2px solid #4c1d95}.logo{font-size:18px;font-weight:800;color:#4c1d95}.meta{text-align:right;font-size:10px;color:#64748b;line-height:1.8}table{width:100%;border-collapse:collapse;font-size:10px}thead tr{background:#4c1d95;color:#fff}thead th{padding:7px 10px;text-align:left;font-weight:700;white-space:nowrap}tbody tr:nth-child(even){background:#f8fafc}td{padding:6px 10px;vertical-align:top;border-bottom:1px solid #f1f5f9}@media print{@page{margin:1cm;size:A4 landscape}}</style></head><body><div class="header"><div><div class="logo">🧬 LabTrack GS</div><div style="font-size:10px;color:#64748b;margin-top:3px">Numune Analiz Kayıt Programı</div></div><div class="meta"><div><b>Tarih:</b> ${new Date().toLocaleString("tr-TR")}</div><div><b>Toplam:</b> ${visibleRecords.length} kayıt</div></div></div><table><thead><tr><th>Kaynak</th><th>Kayıt Adı</th><th>Alt Numuneler</th><th>Kimden</th><th>Numune</th><th>Analizler</th><th>Tarih</th><th>Durum</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
+                  win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>LabTrack GS</title><style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:Inter,sans-serif;font-size:11px;color:#0f172a;padding:24px}.header{display:flex;justify-content:space-between;margin-bottom:20px;padding-bottom:16px;border-bottom:2px solid #4c1d95}.logo{font-size:18px;font-weight:800;color:#4c1d95}.meta{text-align:right;font-size:10px;color:#64748b;line-height:1.8}table{width:100%;border-collapse:collapse;font-size:10px}thead tr{background:#4c1d95;color:#fff}thead th{padding:7px 10px;text-align:left;font-weight:700;white-space:nowrap}tbody tr:nth-child(even){background:#f8fafc}td{padding:6px 10px;vertical-align:top;border-bottom:1px solid #f1f5f9}@media print{@page{margin:1cm;size:A4 landscape}}</style></head><body><div class="header"><div><div class="logo">🧬 LabTrack GS</div><div style="font-size:10px;color:#64748b;margin-top:3px">Numune Analiz Kayıt Programı</div></div><div class="meta"><div><b>Tarih:</b> ${new Date().toLocaleString("tr-TR")}</div><div><b>Toplam:</b> ${visibleRecords.length} kayıt</div></div></div><table><thead><tr><th>Kaynak</th><th>Numune Kayıt No</th><th>Alt Kodlar</th><th>Gönderen</th><th>Numune</th><th>Analizler</th><th>Tarih</th><th>Durum</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
                   win.document.close(); setTimeout(() => win.print(), 300);
                 }} style={{ padding: "9px 18px", borderRadius: 10, border: "none", background: "linear-gradient(135deg,#5b21b6,#8b5cf6)", color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>🖨️ Yazdır</button>
                 <button onClick={() => setShowPrintModal(false)} style={{ background: "none", border: "none", fontSize: 22, cursor: "pointer", color: "#94a3b8" }}>✕</button>
@@ -1668,7 +1761,7 @@ function App() {
             </div>
             <div style={{ overflowY: "auto", padding: "0 0 8px" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
-                <thead><tr style={{ background: "#f8fafc", borderBottom: "2px solid #e2e8f0", position: "sticky", top: 0 }}>{["Kayıt Adı", "Kimden", "Numune", "Analizler", "Tarih", "Durum"].map(h => (<th key={h} style={{ padding: "11px 14px", textAlign: "left", fontSize: 11, color: "#94a3b8", fontWeight: 700, whiteSpace: "nowrap" }}>{h}</th>))}</tr></thead>
+                <thead><tr style={{ background: "#f8fafc", borderBottom: "2px solid #e2e8f0", position: "sticky", top: 0 }}>{["Numune Kayıt No", "Gönderen", "Numune", "Analizler", "Tarih", "Durum"].map(h => (<th key={h} style={{ padding: "11px 14px", textAlign: "left", fontSize: 11, color: "#94a3b8", fontWeight: 700, whiteSpace: "nowrap" }}>{h}</th>))}</tr></thead>
                 <tbody>{visibleRecords.map((r, i) => (<tr key={r.id} style={{ borderBottom: "1px solid #f1f5f9", background: i % 2 === 0 ? "#fff" : "#fafbfc" }}><td style={{ padding: "10px 14px", fontWeight: 700, color: "#6d28d9", fontSize: 11, whiteSpace: "nowrap" }}>{r.kayitAdi}</td><td style={{ padding: "10px 14px", fontSize: 12, fontWeight: 600, color: "#0f172a" }}>{r.kimden}</td><td style={{ padding: "10px 14px", fontSize: 12, color: "#475569" }}>{r.numuneAdi || "—"}</td><td style={{ padding: "10px 14px" }}><div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>{(r.analizler || []).map(a => <TurBadge key={a.tur} tur={a.tur} />)}</div></td><td style={{ padding: "10px 14px", fontSize: 12, color: "#64748b", whiteSpace: "nowrap" }}>{r.tarih || "—"}</td><td style={{ padding: "10px 14px" }}><StatusBadge status={kayitDurumu(r)} /></td></tr>))}</tbody>
               </table>
             </div>
@@ -1687,7 +1780,7 @@ function App() {
 
       {showNewRecord && <NewRecordModal deneyTipleri={deneyTipleri} stepTemplates={stepTemplates} allKisiler={allKisiAdlari} suggestedKod={nextKod(records, userKaynagi(currentUser))} currentUser={currentUser} onSave={handleNewRecord} onClose={() => setShowNewRecord(false)} />}
       {printRecord && <PrintModal record={printRecord} onClose={() => setPrintRecord(null)} />}
-      {detailRecord && <RecordDetail record={detailRecord} onClose={() => setDetailRecord(null)} onPrint={() => setPrintRecord(detailRecord)} onUpdate={updateRecord} onDelete={(r) => setDeleteRecord(r)} onAddFiles={addFilesToRecord} />}
+      {detailRecord && <RecordDetail record={detailRecord} deneyTipleri={deneyTipleri} onClose={() => setDetailRecord(null)} onPrint={() => setPrintRecord(detailRecord)} onUpdate={updateRecord} onDelete={(r) => setDeleteRecord(r)} onAddFiles={addFilesToRecord} />}
     </div>
   );
 }
